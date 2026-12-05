@@ -32,11 +32,37 @@ import {
   resolveWheelSegment,
   shouldResetBowlingPinsForNextRoll,
 } from './gameLogic';
+import * as CANNON from 'cannon-es';
 import {
   OMNICHORD_EFFECT_PRESETS,
   buildOmnichordBank,
   buildWaveShaperCurve,
 } from './omnichordChords';
+import {
+  CHORD_DURATION_STEPS,
+  CHORD_SEQUENCE_PRESETS,
+  DRUM_GENRE_PATTERNS,
+  OMNICHORD_MAX_BPM,
+  OMNICHORD_MIN_BPM,
+  clampOmnichordBpm,
+  createInitialChordSequence,
+  cycleChordDuration,
+  getStepSwingOffsetSec,
+  resolveSequenceBlockAtStep,
+  sixteenthDurationSec,
+} from './omnichordSequencer';
+import {
+  BOWLING_PIN_HEAD_Z,
+  BOWLING_PIN_OFFSETS,
+  BOWLING_PIT_BACK_Z,
+  BOWLING_PIT_CENTER_Z,
+  BOWLING_PIT_DEPTH_Z,
+  BOWLING_PIT_FLOOR_Y,
+  BOWLING_PIT_START_Z,
+  dampPitCushionVelocity,
+  isBelowPinPitHideDepth,
+  isInRearPinPit,
+} from './bowlingPit';
 import { DEFAULT_CONFIG } from '../services/configService';
 
 test('Ghigliottina validates solution, randomizes pairs, and halves prize', () => {
@@ -208,4 +234,184 @@ test('Tiro ai Barattoli Risograph computes 3D launch velocity and payouts', () =
   assert.deepEqual(calculateCansPayout(9, 14, 'bot', true), { winner: 'p2', coinsAwarded: 0 });
   assert.deepEqual(calculateCansPayout(9, 14, '2p', true), { winner: 'p2', coinsAwarded: 35 });
 });
+
+test('Omnichord Drum Machine exposes 4 complete 16-step genres, clamped 60-170 BPM, and swing timing', () => {
+  assert.equal(DRUM_GENRE_PATTERNS.length, 4);
+  const ids = DRUM_GENRE_PATTERNS.map((g) => g.id);
+  assert.deepEqual(ids, ['synthpop_80s', 'bossa_nova', 'lofi_hiphop', 'electro_techno']);
+
+  for (const genre of DRUM_GENRE_PATTERNS) {
+    assert.ok(genre.defaultBpm >= OMNICHORD_MIN_BPM && genre.defaultBpm <= OMNICHORD_MAX_BPM);
+    const voiceArrays = Object.values(genre.steps);
+    assert.ok(voiceArrays.length >= 4, `${genre.id} should layer at least 4 drum voices`);
+    for (const arr of voiceArrays) {
+      assert.equal(arr?.length, 16, `${genre.id} pattern must be 16 sixteenth-note steps`);
+      for (const v of arr ?? []) {
+        assert.ok(v >= 0 && v <= 1, `${genre.id} velocity out of bounds: ${v}`);
+      }
+    }
+  }
+
+  assert.equal(clampOmnichordBpm(30), 60);
+  assert.equal(clampOmnichordBpm(240), 170);
+  assert.equal(clampOmnichordBpm(120), 120);
+  assert.ok(Math.abs(sixteenthDurationSec(120) - 0.125) < 1e-6);
+
+  assert.equal(getStepSwingOffsetSec(0, 100, 0.2), 0);
+  assert.ok(getStepSwingOffsetSec(1, 100, 0.2) > 0);
+  assert.equal(getStepSwingOffsetSec(1, 100, 0), 0);
+});
+
+test('Omnichord Chord Sequencer schedules mixed 4/4, 2/4, and 1/4 blocks in a seamless loop', () => {
+  const bankIds = new Set(buildOmnichordBank(14).map((c) => c.id));
+  assert.equal(CHORD_DURATION_STEPS['4/4'], 16);
+  assert.equal(CHORD_DURATION_STEPS['2/4'], 8);
+  assert.equal(CHORD_DURATION_STEPS['1/4'], 4);
+  assert.equal(cycleChordDuration('4/4'), '2/4');
+  assert.equal(cycleChordDuration('2/4'), '1/4');
+  assert.equal(cycleChordDuration('1/4'), '4/4');
+
+  // Verify every preset references only valid IDs from the 36-chord bank
+  for (const preset of CHORD_SEQUENCE_PRESETS) {
+    assert.ok(preset.blocks.length >= 3);
+    for (const b of preset.blocks) {
+      assert.ok(bankIds.has(b.chordId), `Invalid preset chordId: ${b.chordId}`);
+    }
+  }
+
+  // Empty sequence returns null cleanly
+  assert.equal(resolveSequenceBlockAtStep([], 0), null);
+
+  // Mixed progression: C (4/4=16) + Am (2/4=8) + F (1/4=4) + G7 (1/4=4) => 32 steps total
+  const seq = [
+    { uid: '1', chordId: 'C', duration: '4/4' as const },
+    { uid: '2', chordId: 'Am', duration: '2/4' as const },
+    { uid: '3', chordId: 'F', duration: '1/4' as const },
+    { uid: '4', chordId: 'G7', duration: '1/4' as const },
+  ];
+
+  const s0 = resolveSequenceBlockAtStep(seq, 0)!;
+  assert.equal(s0.blockIndex, 0);
+  assert.equal(s0.isBlockStart, true);
+  assert.equal(s0.block.chordId, 'C');
+
+  const s12 = resolveSequenceBlockAtStep(seq, 12)!;
+  assert.equal(s12.blockIndex, 0);
+  assert.equal(s12.isBlockStart, false);
+  assert.equal(s12.beatInBlock, 3);
+
+  const s16 = resolveSequenceBlockAtStep(seq, 16)!;
+  assert.equal(s16.blockIndex, 1);
+  assert.equal(s16.isBlockStart, true);
+  assert.equal(s16.block.chordId, 'Am');
+
+  const s24 = resolveSequenceBlockAtStep(seq, 24)!;
+  assert.equal(s24.blockIndex, 2);
+  assert.equal(s24.isBlockStart, true);
+  assert.equal(s24.block.chordId, 'F');
+
+  const s28 = resolveSequenceBlockAtStep(seq, 28)!;
+  assert.equal(s28.blockIndex, 3);
+  assert.equal(s28.isBlockStart, true);
+  assert.equal(s28.block.chordId, 'G7');
+
+  // Loops cleanly back to block 0 on step 32
+  const s32 = resolveSequenceBlockAtStep(seq, 32)!;
+  assert.equal(s32.blockIndex, 0);
+  assert.equal(s32.isBlockStart, true);
+  assert.equal(s32.block.chordId, 'C');
+
+  const init = createInitialChordSequence();
+  assert.equal(init.length, 4);
+  for (const b of init) assert.ok(bankIds.has(b.chordId));
+});
+
+test('Bowling Tipografico rear pin pit drops ball and knocked pins below lane level while standing pins stay safe', () => {
+  // Verify back-row pins sit comfortably on solid lane deck before BOWLING_PIT_START_Z
+  const backRowZ = Math.min(...BOWLING_PIN_OFFSETS.map(([, oz]) => BOWLING_PIN_HEAD_Z + oz));
+  assert.ok(backRowZ - 0.23 > BOWLING_PIT_START_Z + 0.25, 'Back-row pins need solid support margin');
+
+  const world = new CANNON.World({ gravity: new CANNON.Vec3(0, -9.82, 0) });
+  const laneMat = new CANNON.Material('lane');
+  const ballMat = new CANNON.Material('ball');
+  const pinMat = new CANNON.Material('pin');
+  const cushionMat = new CANNON.Material('cushion');
+  world.addContactMaterial(new CANNON.ContactMaterial(laneMat, ballMat, { friction: 0.08, restitution: 0.1 }));
+  world.addContactMaterial(new CANNON.ContactMaterial(laneMat, pinMat, { friction: 0.42, restitution: 0.25 }));
+  world.addContactMaterial(new CANNON.ContactMaterial(ballMat, pinMat, { friction: 0.25, restitution: 0.55 }));
+  world.addContactMaterial(new CANNON.ContactMaterial(cushionMat, ballMat, { friction: 0.88, restitution: 0.03 }));
+  world.addContactMaterial(new CANNON.ContactMaterial(cushionMat, pinMat, { friction: 0.88, restitution: 0.04 }));
+
+  const deckFrontZ = 11.0;
+  const floorBody = new CANNON.Body({ mass: 0, material: laneMat });
+  floorBody.addShape(new CANNON.Box(new CANNON.Vec3(2.2, 0.5, (deckFrontZ - BOWLING_PIT_START_Z) * 0.5)));
+  floorBody.position.set(0, -0.5, (deckFrontZ + BOWLING_PIT_START_Z) * 0.5);
+  world.addBody(floorBody);
+
+  const pitFloor = new CANNON.Body({ mass: 0, material: cushionMat });
+  pitFloor.addShape(new CANNON.Box(new CANNON.Vec3(2.4, 0.35, BOWLING_PIT_DEPTH_Z * 0.5 + 0.4)));
+  pitFloor.position.set(0, BOWLING_PIT_FLOOR_Y - 0.35, BOWLING_PIT_CENTER_Z);
+  world.addBody(pitFloor);
+
+  const backWall = new CANNON.Body({ mass: 0, material: cushionMat });
+  backWall.addShape(new CANNON.Box(new CANNON.Vec3(2.4, 2.6, 0.25)));
+  backWall.position.set(0, 0, BOWLING_PIT_BACK_Z - 0.2);
+  world.addBody(backWall);
+
+  // Back-row pins must remain upright & supported at rest before launch
+  const pins = BOWLING_PIN_OFFSETS.map(([ox, oz]) => {
+    const b = new CANNON.Body({
+      mass: 1.35,
+      material: pinMat,
+      shape: new CANNON.Cylinder(0.15, 0.23, 1.18, 8),
+      position: new CANNON.Vec3(ox, 0.6, BOWLING_PIN_HEAD_Z + oz),
+      linearDamping: 0.18,
+      angularDamping: 0.22,
+    });
+    world.addBody(b);
+    return b;
+  });
+
+  for (let i = 0; i < 60; i++) world.step(1 / 60);
+  for (const p of pins) {
+    assert.ok(p.position.y > 0.52, `Standing pin fell early: y=${p.position.y.toFixed(2)}`);
+  }
+
+  // Launch fast center bowling ball straight down the lane into the pins & rear pit
+  const launch = calculateBowlingBallLaunch(0, 0.9);
+  const ball = new CANNON.Body({
+    mass: 7.5,
+    material: ballMat,
+    shape: new CANNON.Sphere(0.34),
+    position: new CANNON.Vec3(launch.startX, 0.35, 7.6),
+    velocity: new CANNON.Vec3(launch.vx, 0, launch.vz),
+    linearDamping: 0.04,
+    angularDamping: 0.06,
+  });
+  world.addBody(ball);
+
+  let ballSwept = false;
+  let pinsDroppedBelowLane = 0;
+  const sweptPins = new Set<number>();
+
+  for (let i = 0; i < 165; i++) {
+    world.step(1 / 60);
+    const bd = dampPitCushionVelocity(ball.position.z, ball.position.y, ball.velocity.x, ball.velocity.y, ball.velocity.z, 1 / 60);
+    if (bd.damped) ball.velocity.set(bd.vx, bd.vy, bd.vz);
+    if (isBelowPinPitHideDepth(ball.position.y)) ballSwept = true;
+
+    pins.forEach((p, idx) => {
+      const pd = dampPitCushionVelocity(p.position.z, p.position.y, p.velocity.x, p.velocity.y, p.velocity.z, 1 / 60);
+      if (pd.damped) p.velocity.set(pd.vx, pd.vy, pd.vz);
+      if (isInRearPinPit(p.position.z, p.position.y) || isBelowPinPitHideDepth(p.position.y)) {
+        sweptPins.add(idx);
+      }
+    });
+  }
+  pinsDroppedBelowLane = sweptPins.size;
+
+  assert.equal(ballSwept, true, `Bowling ball should plunge into rear pit below hide depth, final pos=(${ball.position.x.toFixed(2)}, ${ball.position.y.toFixed(2)}, ${ball.position.z.toFixed(2)})`);
+  assert.ok(pinsDroppedBelowLane >= 2, `Expected knocked pins to fall into rear pit, got ${pinsDroppedBelowLane}`);
+});
+
 

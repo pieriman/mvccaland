@@ -13,6 +13,22 @@ import {
   isBowlingFrameComplete,
   shouldResetBowlingPinsForNextRoll,
 } from '../gameLogic';
+import {
+  BOWLING_LANE_CENTER_Z,
+  BOWLING_LANE_FRONT_Z,
+  BOWLING_LANE_LENGTH,
+  BOWLING_PIN_HEAD_Z,
+  BOWLING_PIN_OFFSETS,
+  BOWLING_PIT_BACK_Z,
+  BOWLING_PIT_CENTER_Z,
+  BOWLING_PIT_DEPTH_Z,
+  BOWLING_PIT_FLOOR_Y,
+  BOWLING_PIT_HALF_WIDTH,
+  BOWLING_PIT_START_Z,
+  dampPitCushionVelocity,
+  isBelowPinPitHideDepth,
+  isInRearPinPit,
+} from '../bowlingPit';
 import { audioSynth } from '../../world/audioSynth';
 
 interface Props {
@@ -297,25 +313,37 @@ export const BowlingModal: React.FC<Props> = ({
     keyLight.position.set(5, 11, 8);
     scene.add(keyLight);
 
-    // Grounded Alley Deck Floor
-    const deckFloor = new THREE.Mesh(
-      new THREE.PlaneGeometry(36, 36),
-      new THREE.MeshStandardMaterial({
-        color: isRiso ? '#EAE3D2' : '#B7C4D0',
-        roughness: 0.85,
-      })
-    );
-    deckFloor.rotation.x = -Math.PI / 2;
-    deckFloor.position.set(0, -0.27, 0);
-    scene.add(deckFloor);
+    // Grounded Alley Deck Floor (split into 4 slabs to carve a TRUE open rear pin pit shaft!)
+    const deckMat = new THREE.MeshStandardMaterial({
+      color: isRiso ? '#EAE3D2' : '#B7C4D0',
+      roughness: 0.85,
+    });
+    const addDeckSlab = (w: number, d: number, cx: number, cz: number) => {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), deckMat);
+      m.rotation.x = -Math.PI / 2;
+      m.position.set(cx, -0.27, cz);
+      scene.add(m);
+    };
+    const pitCutMinZ = BOWLING_PIT_BACK_Z - 0.35; // -10.85
+    const pitCutMaxZ = BOWLING_PIT_START_Z; // -8.35
+    const pitCutHalfX = BOWLING_PIT_HALF_WIDTH + 0.06; // 1.88
+    addDeckSlab(36, 18 - pitCutMaxZ, 0, (18 + pitCutMaxZ) * 0.5); // front deck
+    addDeckSlab(36, pitCutMinZ - -20, 0, (-20 + pitCutMinZ) * 0.5); // rear deck behind pit
+    const sideWidth = 18 - pitCutHalfX;
+    const pitBandDepth = pitCutMaxZ - pitCutMinZ;
+    addDeckSlab(sideWidth, pitBandDepth, -(pitCutHalfX + sideWidth * 0.5), (pitCutMinZ + pitCutMaxZ) * 0.5);
+    addDeckSlab(sideWidth, pitBandDepth, pitCutHalfX + sideWidth * 0.5, (pitCutMinZ + pitCutMaxZ) * 0.5);
 
-    // Bowling Lane Visuals
+    // Bowling Lane Visuals (terminates sharply at BOWLING_PIT_START_Z = -8.35 behind the back pins!)
     const laneMat = new THREE.MeshStandardMaterial({
       color: isRiso ? '#EFE0BE' : '#D9A76A',
       roughness: 0.42,
     });
-    const laneMesh = new THREE.Mesh(new THREE.BoxGeometry(2.7, 0.24, 19.5), laneMat);
-    laneMesh.position.set(0, -0.12, 0.5);
+    const laneMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(2.7, 0.24, BOWLING_LANE_LENGTH),
+      laneMat
+    );
+    laneMesh.position.set(0, -0.12, BOWLING_LANE_CENTER_Z);
     scene.add(laneMesh);
 
     if (isRiso) {
@@ -327,6 +355,15 @@ export const BowlingModal: React.FC<Props> = ({
       );
     }
 
+    // Crisp metal/rubber drop-off lip strip right at the pin deck edge (z = -8.35)
+    const lipMat = new THREE.MeshStandardMaterial({
+      color: isRiso ? '#181818' : '#323846',
+      roughness: 0.55,
+    });
+    const pitEdgeLip = new THREE.Mesh(new THREE.BoxGeometry(3.64, 0.05, 0.09), lipMat);
+    pitEdgeLip.position.set(0, -0.015, BOWLING_PIT_START_Z + 0.045);
+    scene.add(pitEdgeLip);
+
     // Lane stripes + foul line + guide arrows
     const foulLine = new THREE.Mesh(
       new THREE.BoxGeometry(2.72, 0.015, 0.1),
@@ -335,17 +372,21 @@ export const BowlingModal: React.FC<Props> = ({
     foulLine.position.set(0, 0.008, 6.2);
     scene.add(foulLine);
 
-    // Guide planks & pocket target chevrons
+    // Guide planks & pocket target chevrons (kept cleanly inside the lane before the pit edge)
     for (let i = -3; i <= 3; i++) {
       const strip = new THREE.Mesh(
-        new THREE.BoxGeometry(0.03, 0.008, 15.5),
-        new THREE.MeshBasicMaterial({ color: i === 0 ? '#0078BF' : '#181818', transparent: true, opacity: i === 0 ? 0.35 : 0.12 })
+        new THREE.BoxGeometry(0.03, 0.008, 14.3),
+        new THREE.MeshBasicMaterial({
+          color: i === 0 ? '#0078BF' : '#181818',
+          transparent: true,
+          opacity: i === 0 ? 0.35 : 0.12,
+        })
       );
-      strip.position.set(i * 0.32, 0.005, -0.5);
+      strip.position.set(i * 0.32, 0.005, -0.8);
       scene.add(strip);
     }
 
-    // Gutters + side bumpers
+    // Gutters (stop cleanly at pit edge so gutter balls drop into the pit too!) + extended side bumpers
     const gutterMat = new THREE.MeshStandardMaterial({
       color: isRiso ? '#181818' : '#252B3B',
       roughness: 0.75,
@@ -354,31 +395,101 @@ export const BowlingModal: React.FC<Props> = ({
       color: isRiso ? '#0078BF' : '#E85D4A',
       roughness: 0.45,
     });
+    const totalRailLen = BOWLING_LANE_FRONT_Z - (BOWLING_PIT_BACK_Z - 0.3);
+    const totalRailCenterZ = (BOWLING_LANE_FRONT_Z + (BOWLING_PIT_BACK_Z - 0.3)) * 0.5;
     [-1.58, 1.58].forEach((gx) => {
-      const gutter = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.18, 19.5), gutterMat);
-      gutter.position.set(gx, -0.18, 0.5);
+      const gutter = new THREE.Mesh(
+        new THREE.BoxGeometry(0.45, 0.18, BOWLING_LANE_LENGTH),
+        gutterMat
+      );
+      gutter.position.set(gx, -0.18, BOWLING_LANE_CENTER_Z);
       scene.add(gutter);
 
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.5, 19.5), railMat);
-      rail.position.set(gx + (gx < 0 ? -0.26 : 0.26), 0.14, 0.5);
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.5, totalRailLen), railMat);
+      rail.position.set(gx + (gx < 0 ? -0.26 : 0.26), 0.14, totalRailCenterZ);
       scene.add(rail);
     });
 
-    // Backboard sign
+    // TRUE Depressed Rear Pin Pit ("buca posteriore") — dark recessed chamber below lane level
+    const pitInteriorMat = new THREE.MeshStandardMaterial({
+      color: isRiso ? '#141416' : '#131720',
+      roughness: 0.94,
+    });
+    const pitHeight = Math.abs(BOWLING_PIT_FLOOR_Y); // 2.35m deep shaft
+    const pitBottomMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(BOWLING_PIT_HALF_WIDTH * 2 + 0.12, 0.2, BOWLING_PIT_DEPTH_Z + 0.35),
+      pitInteriorMat
+    );
+    pitBottomMesh.position.set(0, BOWLING_PIT_FLOOR_Y - 0.1, BOWLING_PIT_CENTER_Z);
+    scene.add(pitBottomMesh);
+
+    // Front vertical drop wall underneath the lane lip
+    const pitFrontDropWall = new THREE.Mesh(
+      new THREE.BoxGeometry(BOWLING_PIT_HALF_WIDTH * 2 + 0.12, pitHeight, 0.16),
+      pitInteriorMat
+    );
+    pitFrontDropWall.position.set(0, -pitHeight * 0.5 - 0.04, BOWLING_PIT_START_Z + 0.08);
+    scene.add(pitFrontDropWall);
+
+    // Left and right inner pit shaft walls
+    [-BOWLING_PIT_HALF_WIDTH, BOWLING_PIT_HALF_WIDTH].forEach((px) => {
+      const sidePitWall = new THREE.Mesh(
+        new THREE.BoxGeometry(0.14, pitHeight + 0.2, BOWLING_PIT_DEPTH_Z + 0.35),
+        pitInteriorMat
+      );
+      sidePitWall.position.set(px, -pitHeight * 0.5, BOWLING_PIT_CENTER_Z);
+      scene.add(sidePitWall);
+    });
+
+    // Padded shock-absorbing back cushion curtain ("pannello di fondo ammortizzante")
+    const cushionMat = new THREE.MeshStandardMaterial({
+      color: isRiso ? '#26262C' : '#262E3D',
+      roughness: 0.9,
+    });
+    const cushionPanel = new THREE.Mesh(
+      new THREE.BoxGeometry(BOWLING_PIT_HALF_WIDTH * 2 + 0.1, pitHeight + 1.35, 0.22),
+      cushionMat
+    );
+    cushionPanel.position.set(0, (1.35 - pitHeight) * 0.5, BOWLING_PIT_BACK_Z - 0.05);
+    scene.add(cushionPanel);
+
+    // Horizontal padded shock-absorber ribs for clear visual depth reading inside the open pit throat
+    const ribMat = new THREE.MeshStandardMaterial({
+      color: isRiso ? '#FF48B0' : '#3C475C',
+      roughness: 0.72,
+    });
+    for (let r = 0; r < 3; r++) {
+      const rib = new THREE.Mesh(
+        new THREE.BoxGeometry(BOWLING_PIT_HALF_WIDTH * 1.92, 0.12, 0.08),
+        r === 1 ? ribMat : lipMat
+      );
+      rib.position.set(0, 0.22 + r * 0.34, BOWLING_PIT_BACK_Z + 0.08);
+      scene.add(rib);
+    }
+
+    // Pinsetter hood side pilasters framing the open pit mouth below the overhead sign
+    [-2.02, 2.02].forEach((sx) => {
+      const pilaster = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.36, 0.42), gutterMat);
+      pilaster.position.set(sx, 0.62, BOWLING_PIT_BACK_Z - 0.02);
+      scene.add(pilaster);
+    });
+
+    // Overhead Backboard sign (raised cleanly above open pin-pit throat so ball/pins visibly drop!)
     const signTex = createBowlingBackdropTexture(isRiso);
     const backboard = new THREE.Mesh(
-      new THREE.BoxGeometry(4.4, 1.65, 0.3),
+      new THREE.BoxGeometry(4.4, 1.55, 0.34),
       new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.5 })
     );
-    backboard.position.set(0, 1.85, -9.2);
+    backboard.position.set(0, 2.05, BOWLING_PIT_BACK_Z - 0.05);
     scene.add(backboard);
-
-    const pitWall = new THREE.Mesh(
-      new THREE.BoxGeometry(4.4, 1.0, 0.3),
-      gutterMat
-    );
-    pitWall.position.set(0, 0.5, -9.2);
-    scene.add(pitWall);
+    if (isRiso) {
+      backboard.add(
+        new THREE.LineSegments(
+          new THREE.EdgesGeometry(backboard.geometry),
+          new THREE.LineBasicMaterial({ color: '#181818' })
+        )
+      );
+    }
 
     // Aim Guide Line + Arrow on lane
     const guideGroup = new THREE.Group();
@@ -406,6 +517,7 @@ export const BowlingModal: React.FC<Props> = ({
     const lanePhysMat = new CANNON.Material('lane');
     const ballPhysMat = new CANNON.Material('ball');
     const pinPhysMat = new CANNON.Material('pin');
+    const cushionPhysMat = new CANNON.Material('cushion');
     world.addContactMaterial(
       new CANNON.ContactMaterial(lanePhysMat, ballPhysMat, { friction: 0.08, restitution: 0.1 })
     );
@@ -415,22 +527,51 @@ export const BowlingModal: React.FC<Props> = ({
     world.addContactMaterial(
       new CANNON.ContactMaterial(ballPhysMat, pinPhysMat, { friction: 0.25, restitution: 0.55 })
     );
+    // Deadened shock-absorbing rear cushion curtain (near-zero bounce so objects plunge into the pit)
+    world.addContactMaterial(
+      new CANNON.ContactMaterial(cushionPhysMat, ballPhysMat, { friction: 0.88, restitution: 0.03 })
+    );
+    world.addContactMaterial(
+      new CANNON.ContactMaterial(cushionPhysMat, pinPhysMat, { friction: 0.88, restitution: 0.04 })
+    );
 
+    // Solid lane deck ENDS strictly at BOWLING_PIT_START_Z (-8.35) — real drop-off behind the 10 pins!
+    const physDeckFrontZ = 11.0;
+    const physDeckHalfZ = (physDeckFrontZ - BOWLING_PIT_START_Z) * 0.5;
+    const physDeckCenterZ = (physDeckFrontZ + BOWLING_PIT_START_Z) * 0.5;
     const floorBody = new CANNON.Body({ mass: 0, material: lanePhysMat });
-    floorBody.addShape(new CANNON.Box(new CANNON.Vec3(2.2, 0.5, 11)));
-    floorBody.position.set(0, -0.5, 0);
+    floorBody.addShape(new CANNON.Box(new CANNON.Vec3(2.2, 0.5, physDeckHalfZ)));
+    floorBody.position.set(0, -0.5, physDeckCenterZ);
     world.addBody(floorBody);
 
+    // Depressed physical pit bottom floor at y = -2.35
+    const pitFloorBody = new CANNON.Body({ mass: 0, material: cushionPhysMat });
+    pitFloorBody.addShape(
+      new CANNON.Box(new CANNON.Vec3(2.4, 0.35, BOWLING_PIT_DEPTH_Z * 0.5 + 0.4))
+    );
+    pitFloorBody.position.set(0, BOWLING_PIT_FLOOR_Y - 0.35, BOWLING_PIT_CENTER_Z);
+    world.addBody(pitFloorBody);
+
+    // Vertical retaining step beneath the lane edge so falling pins never slip underneath the lane
+    const pitStepBody = new CANNON.Body({ mass: 0, material: cushionPhysMat });
+    pitStepBody.addShape(new CANNON.Box(new CANNON.Vec3(2.2, pitHeight * 0.5, 0.2)));
+    pitStepBody.position.set(0, -pitHeight * 0.5 - 0.02, BOWLING_PIT_START_Z + 0.2);
+    world.addBody(pitStepBody);
+
+    // Side guard walls extend all the way past the rear pit opening
+    const sideWallHalfZ = (physDeckFrontZ - (BOWLING_PIT_BACK_Z - 0.5)) * 0.5;
+    const sideWallCenterZ = (physDeckFrontZ + (BOWLING_PIT_BACK_Z - 0.5)) * 0.5;
     [-1.76, 1.76].forEach((wx) => {
       const wall = new CANNON.Body({ mass: 0, material: lanePhysMat });
-      wall.addShape(new CANNON.Box(new CANNON.Vec3(0.2, 0.8, 11)));
-      wall.position.set(wx, 0.4, 0);
+      wall.addShape(new CANNON.Box(new CANNON.Vec3(0.2, 2.2, sideWallHalfZ)));
+      wall.position.set(wx, -0.35, sideWallCenterZ);
       world.addBody(wall);
     });
 
-    const backWallBody = new CANNON.Body({ mass: 0, material: lanePhysMat });
-    backWallBody.addShape(new CANNON.Box(new CANNON.Vec3(2.4, 1.5, 0.25)));
-    backWallBody.position.set(0, 1.0, -9.1);
+    // Shock-absorbing rear cushion backstop wall at BOWLING_PIT_BACK_Z
+    const backWallBody = new CANNON.Body({ mass: 0, material: cushionPhysMat });
+    backWallBody.addShape(new CANNON.Box(new CANNON.Vec3(2.4, 2.6, 0.25)));
+    backWallBody.position.set(0, 0.0, BOWLING_PIT_BACK_Z - 0.2);
     world.addBody(backWallBody);
 
     // Composite 3D Bowling Ball (hull + stripe + 3 finger holes)
@@ -489,23 +630,10 @@ export const BowlingModal: React.FC<Props> = ({
     const pinGeo = new THREE.CylinderGeometry(0.14, 0.23, 1.18, 12);
     const pinMat = new THREE.MeshStandardMaterial({ color: '#FAF7F0', roughness: 0.38 });
     const collarMat = new THREE.MeshBasicMaterial({ color: isRiso ? '#FF48B0' : '#E85D4A' });
-    const pinOffsets: [number, number][] = [
-      [0, 0],
-      [-0.44, -0.72],
-      [0.44, -0.72],
-      [-0.88, -1.44],
-      [0, -1.44],
-      [0.88, -1.44],
-      [-1.32, -2.16],
-      [-0.44, -2.16],
-      [0.44, -2.16],
-      [1.32, -2.16],
-    ];
-
-    const pins: PinEntity[] = pinOffsets.map(([ox, oz], idx) => {
+    const pins: PinEntity[] = BOWLING_PIN_OFFSETS.map(([ox, oz], idx) => {
       const px = ox;
       const py = 0.6;
-      const pz = -5.6 + oz;
+      const pz = BOWLING_PIN_HEAD_Z + oz;
       const pinMesh = new THREE.Group();
       const bodyMesh = new THREE.Mesh(pinGeo, pinMat);
       const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.165, 0.175, 0.14, 12), collarMat);
@@ -582,14 +710,19 @@ export const BowlingModal: React.FC<Props> = ({
         }
       });
 
-      // Reset ball to start
+      // Reset ball to start & restore visibility after rear pin-pit drop
+      ballBody.collisionResponse = true;
       ballBody.position.set(0, 0.35, 7.6);
       ballBody.quaternion.set(0, 0, 0, 1);
       ballBody.velocity.setZero();
       ballBody.angularVelocity.setZero();
       ballBody.sleep();
+      ballGroup.visible = true;
       ballGroup.position.set(0, 0.35, 7.6);
       ballGroup.quaternion.set(0, 0, 0, 1);
+      ballShadow.visible = true;
+      container.dataset.ballInPit = 'false';
+      container.dataset.pinsInPit = '0';
     };
 
     const updateAimGuide = (aimNorm: number, visible: boolean) => {
@@ -612,10 +745,15 @@ export const BowlingModal: React.FC<Props> = ({
     const launchBall = (aimNorm: number, power01: number) => {
       const launch = calculateBowlingBallLaunch(aimNorm, power01);
       activeCurveAccel = launch.curveAccelX;
+      ballBody.collisionResponse = true;
       ballBody.position.set(launch.startX, 0.35, 7.6);
       ballBody.velocity.set(launch.vx, 0, launch.vz);
       ballBody.angularVelocity.set(-14, 0, launch.spinZ);
       ballBody.wakeUp();
+      ballGroup.visible = true;
+      ballShadow.visible = true;
+      container.dataset.ballInPit = 'false';
+      container.dataset.pinsInPit = '0';
       isRolling = true;
       rollElapsed = 0;
       guideGroup.visible = false;
@@ -698,13 +836,67 @@ export const BowlingModal: React.FC<Props> = ({
         }
         world.step(1 / 60, dt, 3);
 
-        // Smooth follow camera down the lane
-        const targetCamZ = Math.max(4.4, ballBody.position.z + 4.4);
-        camera.position.z += (targetCamZ - camera.position.z) * Math.min(1, dt * 4.2);
-        camera.position.y += (2.45 - camera.position.y) * Math.min(1, dt * 3.5);
-        camera.lookAt(0, 0.65, -6.2);
+        // Shock-absorbing rear pit cushion damping + clean disappearance below lane level
+        if (ballGroup.visible) {
+          const bDamped = dampPitCushionVelocity(
+            ballBody.position.z,
+            ballBody.position.y,
+            ballBody.velocity.x,
+            ballBody.velocity.y,
+            ballBody.velocity.z,
+            dt
+          );
+          if (bDamped.damped) {
+            ballBody.velocity.set(bDamped.vx, bDamped.vy, bDamped.vz);
+            ballBody.angularVelocity.scale(0.85, ballBody.angularVelocity);
+          }
+          if (isBelowPinPitHideDepth(ballBody.position.y)) {
+            ballGroup.visible = false;
+            ballShadow.visible = false;
+            ballBody.collisionResponse = false;
+            ballBody.velocity.setZero();
+            ballBody.angularVelocity.setZero();
+            ballBody.sleep();
+            container.dataset.ballInPit = 'true';
+          }
+        }
 
-        if (rollElapsed >= 2.55 || (ballBody.position.z < -8.2 && rollElapsed >= 1.65)) {
+        let sweptPinsCount = 0;
+        pins.forEach((p) => {
+          if (!p.mesh.visible) {
+            sweptPinsCount++;
+            return;
+          }
+          const pDamped = dampPitCushionVelocity(
+            p.body.position.z,
+            p.body.position.y,
+            p.body.velocity.x,
+            p.body.velocity.y,
+            p.body.velocity.z,
+            dt
+          );
+          if (pDamped.damped) {
+            p.body.velocity.set(pDamped.vx, pDamped.vy, pDamped.vz);
+          }
+          if (isBelowPinPitHideDepth(p.body.position.y)) {
+            p.mesh.visible = false;
+            p.body.collisionResponse = false;
+            p.body.velocity.setZero();
+            p.body.angularVelocity.setZero();
+            p.body.sleep();
+            sweptPinsCount++;
+          }
+        });
+        container.dataset.pinsInPit = String(sweptPinsCount);
+
+        // Smooth follow camera down the lane to clearly frame the pin-pit drop-off
+        const targetCamZ = Math.max(3.6, ballBody.position.z + 4.4);
+        camera.position.z += (targetCamZ - camera.position.z) * Math.min(1, dt * 4.2);
+        camera.position.y += (2.55 - camera.position.y) * Math.min(1, dt * 3.5);
+        camera.lookAt(0, 0.35, -7.2);
+
+        const ballDroppedCleanly = !ballGroup.visible || ballBody.position.y < -0.95;
+        if (rollElapsed >= 2.95 || (ballDroppedCleanly && rollElapsed >= 1.85)) {
           isRolling = false;
           let knockedNow = 0;
           pins.forEach((p) => {
@@ -720,7 +912,9 @@ export const BowlingModal: React.FC<Props> = ({
               p.body.position.x - p.initPos.x,
               p.body.position.z - p.initPos.z
             );
-            if (upScratch.y < 0.78 || p.body.position.y < 0.36 || dist > 0.55) {
+            const droppedInPit =
+              !p.mesh.visible || isInRearPinPit(p.body.position.z, p.body.position.y);
+            if (droppedInPit || upScratch.y < 0.78 || p.body.position.y < 0.36 || dist > 0.55) {
               p.standing = false;
               knockedNow++;
             }
@@ -735,14 +929,23 @@ export const BowlingModal: React.FC<Props> = ({
       }
 
       // Sync visual meshes
-      ballGroup.position.set(ballBody.position.x, ballBody.position.y, ballBody.position.z);
-      ballGroup.quaternion.set(
-        ballBody.quaternion.x,
-        ballBody.quaternion.y,
-        ballBody.quaternion.z,
-        ballBody.quaternion.w
-      );
-      ballShadow.position.set(ballBody.position.x, 0.015, ballBody.position.z);
+      if (ballGroup.visible) {
+        ballGroup.position.set(ballBody.position.x, ballBody.position.y, ballBody.position.z);
+        ballGroup.quaternion.set(
+          ballBody.quaternion.x,
+          ballBody.quaternion.y,
+          ballBody.quaternion.z,
+          ballBody.quaternion.w
+        );
+        const onLaneDeck =
+          ballBody.position.z >= BOWLING_PIT_START_Z + 0.05 && ballBody.position.y > 0.05;
+        ballShadow.visible = onLaneDeck;
+        if (onLaneDeck) {
+          ballShadow.position.set(ballBody.position.x, 0.015, ballBody.position.z);
+        }
+      } else {
+        ballShadow.visible = false;
+      }
 
       pins.forEach((p) => {
         if (!p.mesh.visible) return;

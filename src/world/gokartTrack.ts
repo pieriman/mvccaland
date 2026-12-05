@@ -298,7 +298,9 @@ export interface ApexBollardPlacement {
 export function computeGokartApexBollards(): ApexBollardPlacement[] {
   const samples = GOKART_TRACK_SAMPLES;
   const bollards: ApexBollardPlacement[] = [];
-  const innerOffset = GOKART_TRACK_WIDTH * 0.5 + 1.38;
+  // Positioned ~1.8m outside the 0.85m red/white curb so drivers can cleanly clip the apex curb
+  // and optimize their racing line while genuine inner-grass corner cuts still strike the bollards.
+  const innerOffset = GOKART_TRACK_WIDTH * 0.5 + 2.65;
   const minCornerSpacingM = 28;
 
   // Locate local curvature peaks corresponding to primary corners & hairpins
@@ -331,9 +333,9 @@ export function computeGokartApexBollards(): ApexBollardPlacement[] {
       if (Math.abs(bx) < 11.5 && bz <= -256 && bz >= -375) continue;
       // Keep clear of paddock connector junction at (0, -182)
       if (Math.abs(bx) < 10 && Math.abs(bz + 182) < 10) continue;
-      // Confirm bollard does not encroach on any adjacent loop segment asphalt
+      // Confirm bollard does not encroach on any adjacent loop segment asphalt or curb line
       const check = distanceToGokartTrack(bx, bz);
-      if (check.dist < 0.85) continue;
+      if (check.dist < 2.0) continue;
       bollards.push({
         x: bx,
         z: bz,

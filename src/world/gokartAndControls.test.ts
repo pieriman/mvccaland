@@ -160,8 +160,8 @@ test('Go-Kart apex anti-cut bollards sit strictly outside asphalt and clear of u
   for (const b of bollards) {
     const d = distanceToGokartTrack(b.x, b.z);
     assert.ok(
-      d.dist >= 0.85,
-      `Bollard at (${b.x.toFixed(1)}, ${b.z.toFixed(1)}) too close to asphalt edge: ${d.dist.toFixed(2)}m`
+      d.dist >= 2.0 && d.dist <= 3.0,
+      `Bollard at (${b.x.toFixed(1)}, ${b.z.toFixed(1)}) outside ideal side band (2.0..3.0m from asphalt edge): ${d.dist.toFixed(2)}m`
     );
     const blockingUnderpass =
       Math.abs(b.x - GOKART_UNDERPASS.x) < GOKART_UNDERPASS.halfWidth + 2.5 &&
