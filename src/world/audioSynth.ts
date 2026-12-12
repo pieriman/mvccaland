@@ -33,6 +33,12 @@ class MvccaAudioSynth {
   private lastPlasticAt = 0;
   private lastAnimalAt = 0;
 
+  // 1960s UFO sci-fi Theremin synth voice
+  private ufoThereminOsc: OscillatorNode | null = null;
+  private ufoThereminHarmOsc: OscillatorNode | null = null;
+  private ufoThereminLfo: OscillatorNode | null = null;
+  private ufoThereminGain: GainNode | null = null;
+
   public isEnabled(): boolean {
     return this.enabled;
   }
@@ -69,6 +75,7 @@ class MvccaAudioSynth {
       this.playTone(520, 0.08, 'triangle', 0.08);
     } else {
       this.stopSustainedChord();
+      this.stopUfoTheremin();
       this.silenceEngine(true);
       if (this.ctx?.state === 'running') {
         void this.ctx.suspend();
@@ -341,10 +348,10 @@ class MvccaAudioSynth {
   /**
    * Warm Chianina cow "Muu" formant synth.
    */
-  public playCowMoo(): void {
+  public playCowMoo(force = false): void {
     if (!this.enabled || !this.ctx) return;
     const now = performance.now();
-    if (now - this.lastAnimalAt < 450) return;
+    if (!force && now - this.lastAnimalAt < 450) return;
     this.lastAnimalAt = now;
 
     const t = this.ctx.currentTime;
@@ -352,25 +359,159 @@ class MvccaAudioSynth {
     const formant = this.ctx.createBiquadFilter();
     const g = this.ctx.createGain();
     osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(118, t);
-    osc.frequency.linearRampToValueAtTime(142, t + 0.14);
-    osc.frequency.linearRampToValueAtTime(98, t + 0.65);
+    osc.frequency.setValueAtTime(force ? 132 : 118, t);
+    osc.frequency.linearRampToValueAtTime(force ? 168 : 142, t + 0.14);
+    osc.frequency.linearRampToValueAtTime(force ? 105 : 98, t + 0.65);
 
     formant.type = 'bandpass';
     formant.frequency.setValueAtTime(290, t);
-    formant.frequency.linearRampToValueAtTime(490, t + 0.22);
+    formant.frequency.linearRampToValueAtTime(520, t + 0.22);
     formant.frequency.linearRampToValueAtTime(320, t + 0.65);
     formant.Q.value = 3.2;
 
     g.gain.setValueAtTime(0.001, t);
-    g.gain.linearRampToValueAtTime(0.15, t + 0.08);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.7);
+    g.gain.linearRampToValueAtTime(force ? 0.18 : 0.15, t + 0.08);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.72);
 
     osc.connect(formant);
     formant.connect(g);
     g.connect(this.ctx.destination);
     osc.start(t);
-    osc.stop(t + 0.72);
+    osc.stop(t + 0.74);
+  }
+
+  /**
+   * Classic 1960s sci-fi eerie sweeping Theremin synth for the UFO abduction event.
+   * Strictly honors global mute state (`this.enabled`).
+   */
+  public startUfoTheremin(mode: 'abduct' | 'return' = 'abduct'): void {
+    if (!this.enabled) return;
+    this.ensureContext();
+    if (this.ctx?.state === 'suspended') void this.ctx.resume();
+    if (!this.ctx) return;
+
+    this.stopUfoTheremin();
+
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const harmOsc = this.ctx.createOscillator();
+    const lfo = this.ctx.createOscillator();
+    const lfoGain = this.ctx.createGain();
+    const harmGain = this.ctx.createGain();
+    const filter = this.ctx.createBiquadFilter();
+    const master = this.ctx.createGain();
+
+    osc.type = 'sine';
+    harmOsc.type = 'triangle';
+    harmGain.gain.value = 0.18;
+
+    if (mode === 'abduct') {
+      osc.frequency.setValueAtTime(420, t);
+      osc.frequency.exponentialRampToValueAtTime(980, t + 1.35);
+      osc.frequency.linearRampToValueAtTime(640, t + 2.7);
+      osc.frequency.linearRampToValueAtTime(1120, t + 4.8);
+      osc.frequency.exponentialRampToValueAtTime(1480, t + 6.1);
+
+      harmOsc.frequency.setValueAtTime(840, t);
+      harmOsc.frequency.exponentialRampToValueAtTime(1960, t + 1.35);
+      harmOsc.frequency.linearRampToValueAtTime(1280, t + 2.7);
+      harmOsc.frequency.linearRampToValueAtTime(2240, t + 4.8);
+      harmOsc.frequency.exponentialRampToValueAtTime(2960, t + 6.1);
+    } else {
+      osc.frequency.setValueAtTime(1040, t);
+      osc.frequency.exponentialRampToValueAtTime(510, t + 1.1);
+      osc.frequency.linearRampToValueAtTime(780, t + 2.2);
+      osc.frequency.exponentialRampToValueAtTime(1320, t + 3.6);
+
+      harmOsc.frequency.setValueAtTime(2080, t);
+      harmOsc.frequency.exponentialRampToValueAtTime(1020, t + 1.1);
+      harmOsc.frequency.linearRampToValueAtTime(1560, t + 2.2);
+      harmOsc.frequency.exponentialRampToValueAtTime(2640, t + 3.6);
+    }
+
+    // Classic hand-wobble Theremin vibrato (6.4 Hz)
+    lfo.type = 'sine';
+    lfo.frequency.setValueAtTime(6.4, t);
+    lfoGain.gain.setValueAtTime(34, t);
+    lfo.connect(lfoGain);
+    lfoGain.connect(osc.frequency);
+    lfoGain.connect(harmOsc.frequency);
+
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1150, t);
+    filter.Q.value = 1.15;
+
+    master.gain.setValueAtTime(0.0008, t);
+    master.gain.linearRampToValueAtTime(0.11, t + 0.25);
+
+    osc.connect(filter);
+    harmOsc.connect(harmGain);
+    harmGain.connect(filter);
+    filter.connect(master);
+    master.connect(this.ctx.destination);
+
+    osc.start(t);
+    harmOsc.start(t);
+    lfo.start(t);
+
+    this.ufoThereminOsc = osc;
+    this.ufoThereminHarmOsc = harmOsc;
+    this.ufoThereminLfo = lfo;
+    this.ufoThereminGain = master;
+  }
+
+  public stopUfoTheremin(): void {
+    const osc = this.ufoThereminOsc;
+    const harmOsc = this.ufoThereminHarmOsc;
+    const lfo = this.ufoThereminLfo;
+    const gain = this.ufoThereminGain;
+
+    this.ufoThereminOsc = null;
+    this.ufoThereminHarmOsc = null;
+    this.ufoThereminLfo = null;
+    this.ufoThereminGain = null;
+
+    if (!osc && !harmOsc && !lfo && !gain) return;
+    const ctx = this.ctx;
+    if (ctx && gain) {
+      const t = ctx.currentTime;
+      try {
+        gain.gain.cancelScheduledValues(t);
+        gain.gain.setValueAtTime(Math.max(0.0001, gain.gain.value || 0.08), t);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.12);
+      } catch {
+        // ignore
+      }
+      window.setTimeout(() => {
+        [osc, harmOsc, lfo].forEach((n) => {
+          try {
+            n?.stop();
+            n?.disconnect();
+          } catch {
+            // ignore
+          }
+        });
+        try {
+          gain.disconnect();
+        } catch {
+          // ignore
+        }
+      }, 145);
+    } else {
+      [osc, harmOsc, lfo].forEach((n) => {
+        try {
+          n?.stop();
+          n?.disconnect();
+        } catch {
+          // ignore
+        }
+      });
+      try {
+        gain?.disconnect();
+      } catch {
+        // ignore
+      }
+    }
   }
 
   /**

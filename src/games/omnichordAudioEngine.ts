@@ -1,11 +1,16 @@
 import { OmnichordDistortionMode, buildWaveShaperCurve } from './omnichordChords';
-import { DrumGenreId, getDrumGenrePattern } from './omnichordSequencer';
+import {
+  CustomRollGrid,
+  DrumGenreId,
+  DrumPresetGenreId,
+  StrumInstrumentId,
+  getDrumGenrePattern,
+} from './omnichordSequencer';
 
 interface HarpVoiceSlot {
-  osc1: OscillatorNode;
-  osc2: OscillatorNode;
+  oscs: OscillatorNode[];
+  nodes: AudioNode[];
   gain: GainNode;
-  g2: GainNode;
 }
 
 const MAX_CONCURRENT_HARP_VOICES = 18;
@@ -44,6 +49,7 @@ export class OmnichordAudioEngine {
   private fxDrive = 0.45;
   private fxTone = 0.72;
   private drumVolume = 0.72;
+  private strumInstrument: StrumInstrumentId = 'harp';
   private lastCurveKey = '';
   private disposed = false;
 
@@ -252,6 +258,14 @@ export class OmnichordAudioEngine {
     }
   }
 
+  public setStrumInstrument(instrument: StrumInstrumentId): void {
+    this.strumInstrument = instrument;
+  }
+
+  public getStrumInstrument(): StrumInstrumentId {
+    return this.strumInstrument;
+  }
+
   public stopChord(immediate = false, whenSec?: number): void {
     const oldOscs = this.activeChordOscs;
     const oldGain = this.activeChordGain;
@@ -350,15 +364,15 @@ export class OmnichordAudioEngine {
   }
 
   /**
-   * Ultra-low-latency Strumplate harp chime routed straight through the shared master FX chain.
-   * Never recreates filters, context, or WaveShaperNode.
+   * Ultra-low-latency Strumplate synthesis across 6 timbres routed straight through
+   * the single shared master FX chain. Never recreates AudioContext, filters, or WaveShaperNode.
    */
-  public playHarpNote(freq: number): void {
+  public playHarpNote(freq: number, instrumentOverride?: StrumInstrumentId): void {
     const ctx = this.unlock();
     if (!ctx || !this.synthBus) return;
 
+    const inst = instrumentOverride ?? this.strumInstrument;
     const t = ctx.currentTime;
-    const dur = 0.78;
 
     // Smooth voice stealing if player swipes rapidly across all 14 strings repeatedly
     if (this.harpVoices.length >= MAX_CONCURRENT_HARP_VOICES) {
@@ -367,56 +381,211 @@ export class OmnichordAudioEngine {
         try {
           oldest.gain.gain.cancelScheduledValues(t);
           oldest.gain.gain.setTargetAtTime(0.0001, t, 0.005);
-          oldest.osc1.stop(t + 0.025);
-          oldest.osc2.stop(t + 0.025);
+          oldest.oscs.forEach((o) => {
+            try {
+              o.stop(t + 0.025);
+            } catch {
+              // ignore
+            }
+          });
         } catch {
           // ignore
         }
       }
     }
 
-    const osc1 = ctx.createOscillator();
-    const osc2 = ctx.createOscillator();
     const gain = ctx.createGain();
-    const g2 = ctx.createGain();
-
-    osc1.type = 'sine';
-    osc1.frequency.setValueAtTime(freq, t);
-    osc2.type = 'triangle';
-    osc2.frequency.setValueAtTime(freq * 2, t);
-
-    g2.gain.setValueAtTime(0.32, t);
-    g2.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
-
-    gain.gain.setValueAtTime(0.0008, t);
-    gain.gain.linearRampToValueAtTime(0.125, t + 0.006);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-
-    osc1.connect(gain);
-    osc2.connect(g2);
-    g2.connect(gain);
     gain.connect(this.synthBus);
 
-    const slot: HarpVoiceSlot = { osc1, osc2, gain, g2 };
+    const oscs: OscillatorNode[] = [];
+    const nodes: AudioNode[] = [gain];
+    let dur = 0.78;
+
+    if (inst === 'rhodes') {
+      // Warm electric piano: fundamental sine + soft glassy tine partial (4x)
+      dur = 0.92;
+      const body = ctx.createOscillator();
+      const tine = ctx.createOscillator();
+      const tineGain = ctx.createGain();
+      body.type = 'sine';
+      body.frequency.setValueAtTime(freq, t);
+      tine.type = 'sine';
+      tine.frequency.setValueAtTime(freq * 4, t);
+      tineGain.gain.setValueAtTime(0.24, t);
+      tineGain.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+
+      gain.gain.setValueAtTime(0.0008, t);
+      gain.gain.linearRampToValueAtTime(0.15, t + 0.007);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+
+      body.connect(gain);
+      tine.connect(tineGain);
+      tineGain.connect(gain);
+      body.start(t);
+      tine.start(t);
+      body.stop(t + dur + 0.015);
+      tine.stop(t + 0.13);
+      oscs.push(body, tine);
+      nodes.push(tineGain);
+    } else if (inst === 'organ') {
+      // Vintage drawbar organ: 1x + 2x + 3x harmonics with crisp organ release
+      dur = 0.56;
+      const drawbars: Array<[number, number, OscillatorType]> = [
+        [1, 0.52, 'triangle'],
+        [2, 0.34, 'sine'],
+        [3, 0.18, 'sine'],
+      ];
+      gain.gain.setValueAtTime(0.0008, t);
+      gain.gain.linearRampToValueAtTime(0.125, t + 0.012);
+      gain.gain.setValueAtTime(0.115, t + dur * 0.72);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+
+      for (const [mult, mix, type] of drawbars) {
+        const osc = ctx.createOscillator();
+        const vg = ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq * mult, t);
+        if (mult === 2) osc.detune.setValueAtTime(4.0, t);
+        vg.gain.value = mix;
+        osc.connect(vg);
+        vg.connect(gain);
+        osc.start(t);
+        osc.stop(t + dur + 0.015);
+        oscs.push(osc);
+        nodes.push(vg);
+      }
+    } else if (inst === 'guitar') {
+      // Plucked electric guitar: warm triangle + crisp sawtooth pick bite with decaying harmonic
+      dur = 0.72;
+      const stringOsc = ctx.createOscillator();
+      const pickOsc = ctx.createOscillator();
+      const pickGain = ctx.createGain();
+      stringOsc.type = 'triangle';
+      stringOsc.frequency.setValueAtTime(freq, t);
+      pickOsc.type = 'sawtooth';
+      pickOsc.frequency.setValueAtTime(freq, t);
+      pickOsc.detune.setValueAtTime(3.0, t);
+
+      pickGain.gain.setValueAtTime(0.45, t);
+      pickGain.gain.exponentialRampToValueAtTime(0.03, t + 0.14);
+
+      gain.gain.setValueAtTime(0.0008, t);
+      gain.gain.linearRampToValueAtTime(0.145, t + 0.003);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+
+      stringOsc.connect(gain);
+      pickOsc.connect(pickGain);
+      pickGain.connect(gain);
+      stringOsc.start(t);
+      pickOsc.start(t);
+      stringOsc.stop(t + dur + 0.015);
+      pickOsc.stop(t + dur + 0.015);
+      oscs.push(stringOsc, pickOsc);
+      nodes.push(pickGain);
+    } else if (inst === 'chiptune') {
+      // 80s 8-Bit Chiptune: crisp square lead + brief octave arpeggio ping
+      dur = 0.34;
+      const sq = ctx.createOscillator();
+      const arp = ctx.createOscillator();
+      const arpGain = ctx.createGain();
+      sq.type = 'square';
+      sq.frequency.setValueAtTime(freq, t);
+      arp.type = 'square';
+      arp.frequency.setValueAtTime(freq * 2, t);
+      arpGain.gain.setValueAtTime(0.28, t);
+      arpGain.gain.exponentialRampToValueAtTime(0.001, t + 0.065);
+
+      gain.gain.setValueAtTime(0.0008, t);
+      gain.gain.linearRampToValueAtTime(0.082, t + 0.003);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+
+      sq.connect(gain);
+      arp.connect(arpGain);
+      arpGain.connect(gain);
+      sq.start(t);
+      arp.start(t);
+      sq.stop(t + dur + 0.015);
+      arp.stop(t + 0.075);
+      oscs.push(sq, arp);
+      nodes.push(arpGain);
+    } else if (inst === 'vibraphone') {
+      // Resonant metallic bells / vibraphone: fundamental + non-integer shimmering partial (2.756x)
+      dur = 1.08;
+      const fund = ctx.createOscillator();
+      const bell = ctx.createOscillator();
+      const bellGain = ctx.createGain();
+      fund.type = 'sine';
+      fund.frequency.setValueAtTime(freq, t);
+      bell.type = 'sine';
+      bell.frequency.setValueAtTime(freq * 2.756, t);
+      bellGain.gain.setValueAtTime(0.32, t);
+      bellGain.gain.exponentialRampToValueAtTime(0.001, t + 0.42);
+
+      gain.gain.setValueAtTime(0.0008, t);
+      gain.gain.linearRampToValueAtTime(0.135, t + 0.004);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+
+      fund.connect(gain);
+      bell.connect(bellGain);
+      bellGain.connect(gain);
+      fund.start(t);
+      bell.start(t);
+      fund.stop(t + dur + 0.015);
+      bell.stop(t + 0.44);
+      oscs.push(fund, bell);
+      nodes.push(bellGain);
+    } else {
+      // Classic crystalline Suzuki Omnichord Harp ('harp')
+      dur = 0.78;
+      const osc1 = ctx.createOscillator();
+      const osc2 = ctx.createOscillator();
+      const g2 = ctx.createGain();
+
+      osc1.type = 'sine';
+      osc1.frequency.setValueAtTime(freq, t);
+      osc2.type = 'triangle';
+      osc2.frequency.setValueAtTime(freq * 2, t);
+
+      g2.gain.setValueAtTime(0.32, t);
+      g2.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+
+      gain.gain.setValueAtTime(0.0008, t);
+      gain.gain.linearRampToValueAtTime(0.125, t + 0.006);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+
+      osc1.connect(gain);
+      osc2.connect(g2);
+      g2.connect(gain);
+      osc1.start(t);
+      osc2.start(t);
+      osc1.stop(t + dur + 0.015);
+      osc2.stop(t + 0.18);
+      oscs.push(osc1, osc2);
+      nodes.push(g2);
+    }
+
+    const slot: HarpVoiceSlot = { oscs, nodes, gain };
     this.harpVoices.push(slot);
 
-    osc1.onended = () => {
+    oscs[0].onended = () => {
       const idx = this.harpVoices.indexOf(slot);
       if (idx !== -1) this.harpVoices.splice(idx, 1);
-      try {
-        osc1.disconnect();
-        osc2.disconnect();
-        g2.disconnect();
-        gain.disconnect();
-      } catch {
-        // ignore
+      for (let i = 0; i < oscs.length; i++) {
+        try {
+          oscs[i].disconnect();
+        } catch {
+          // ignore
+        }
+      }
+      for (let i = 0; i < nodes.length; i++) {
+        try {
+          nodes[i].disconnect();
+        } catch {
+          // ignore
+        }
       }
     };
 
-    osc1.start(t);
-    osc2.start(t);
-    osc1.stop(t + dur + 0.015);
-    osc2.stop(t + 0.18);
     this.totalHarpNotesPlayed++;
   }
 
@@ -469,16 +638,34 @@ export class OmnichordAudioEngine {
   }
 
   /**
-   * Synthesizes a single 16th-note step of the selected Drum Machine genre at exact Web Audio time `whenSec`.
-   * Zero external audio files — pure Web Audio API oscillators + shared white-noise buffer.
+   * Synthesizes a single 16th-note step of either a preset Drum Machine genre or the custom ROLL grid
+   * at exact Web Audio time `whenSec`. Zero external audio files — pure Web Audio API.
    */
-  public triggerDrumStep(genreId: DrumGenreId, step16: number, whenSec?: number): void {
+  public triggerDrumStep(
+    genreId: DrumGenreId,
+    step16: number,
+    whenSec?: number,
+    customGrid?: CustomRollGrid
+  ): void {
     const ctx = this.unlock();
     if (!ctx || !this.drumBus || !this.noiseBuffer) return;
 
-    const pat = getDrumGenrePattern(genreId);
     const idx = ((step16 % 16) + 16) % 16;
     const t = whenSec !== undefined ? Math.max(ctx.currentTime, whenSec) : ctx.currentTime;
+
+    if (genreId === 'custom_roll') {
+      if (customGrid) {
+        if (customGrid.kick[idx]) this.synthKick(ctx, this.drumBus, t, 1.0, 'electro_techno');
+        if (customGrid.snare[idx]) this.synthSnare(ctx, this.drumBus, t, 0.95, 'synthpop_80s');
+        if (customGrid.hihat[idx]) this.synthHat(ctx, this.drumBus, t, 0.72, false, 'synthpop_80s');
+        if (customGrid.clap[idx]) this.synthClap(ctx, this.drumBus, t, 0.9);
+      }
+      this.totalDrumStepsPlayed++;
+      return;
+    }
+
+    const presetGenre: DrumPresetGenreId = genreId;
+    const pat = getDrumGenrePattern(presetGenre);
 
     const kickVel = pat.steps.kick?.[idx] ?? 0;
     const snareVel = pat.steps.snare?.[idx] ?? 0;
@@ -488,12 +675,12 @@ export class OmnichordAudioEngine {
     const openHatVel = pat.steps.openHat?.[idx] ?? 0;
     const shakerVel = pat.steps.shaker?.[idx] ?? 0;
 
-    if (kickVel > 0) this.synthKick(ctx, this.drumBus, t, kickVel, genreId);
-    if (snareVel > 0) this.synthSnare(ctx, this.drumBus, t, snareVel, genreId);
+    if (kickVel > 0) this.synthKick(ctx, this.drumBus, t, kickVel, presetGenre);
+    if (snareVel > 0) this.synthSnare(ctx, this.drumBus, t, snareVel, presetGenre);
     if (rimVel > 0) this.synthRim(ctx, this.drumBus, t, rimVel);
     if (clapVel > 0) this.synthClap(ctx, this.drumBus, t, clapVel);
-    if (hatVel > 0) this.synthHat(ctx, this.drumBus, t, hatVel, false, genreId);
-    if (openHatVel > 0) this.synthHat(ctx, this.drumBus, t, openHatVel, true, genreId);
+    if (hatVel > 0) this.synthHat(ctx, this.drumBus, t, hatVel, false, presetGenre);
+    if (openHatVel > 0) this.synthHat(ctx, this.drumBus, t, openHatVel, true, presetGenre);
     if (shakerVel > 0) this.synthShaker(ctx, this.drumBus, t, shakerVel);
 
     this.totalDrumStepsPlayed++;
@@ -504,7 +691,7 @@ export class OmnichordAudioEngine {
     dest: AudioNode,
     t: number,
     vel: number,
-    genre: DrumGenreId
+    genre: DrumPresetGenreId
   ): void {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
@@ -548,7 +735,7 @@ export class OmnichordAudioEngine {
     dest: AudioNode,
     t: number,
     vel: number,
-    genre: DrumGenreId
+    genre: DrumPresetGenreId
   ): void {
     if (!this.noiseBuffer) return;
 
@@ -667,7 +854,7 @@ export class OmnichordAudioEngine {
     t: number,
     vel: number,
     open: boolean,
-    genre: DrumGenreId
+    genre: DrumPresetGenreId
   ): void {
     if (!this.noiseBuffer) return;
     const src = ctx.createBufferSource();
@@ -733,11 +920,13 @@ export class OmnichordAudioEngine {
     this.fadeTimeouts.clear();
     this.stopChord(true);
     for (let i = 0; i < this.harpVoices.length; i++) {
-      try {
-        this.harpVoices[i].osc1.stop();
-        this.harpVoices[i].osc2.stop();
-      } catch {
-        // ignore
+      for (const osc of this.harpVoices[i].oscs) {
+        try {
+          osc.stop();
+          osc.disconnect();
+        } catch {
+          // ignore
+        }
       }
     }
     this.harpVoices = [];

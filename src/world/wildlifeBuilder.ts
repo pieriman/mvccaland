@@ -5,6 +5,8 @@ import { RISO_HEX, addInkEdges } from './materials';
 
 interface WalkingCow {
   group: THREE.Group;
+  whiteMat: THREE.MeshStandardMaterial;
+  sandMat: THREE.MeshStandardMaterial;
   centerX: number;
   centerZ: number;
   angle: number;
@@ -21,6 +23,8 @@ interface WalkingCow {
   worldX: number;
   worldZ: number;
   headingYaw: number;
+  abducted: boolean;
+  mutatedColorHex: string | null;
 }
 
 interface SwimmingDuck {
@@ -52,6 +56,21 @@ export interface WildlifeSystem {
   applyTheme: (theme: ThemeStyle) => void;
   getCowPositions: () => { x: number; z: number }[];
   getDuckPositions: () => { x: number; z: number }[];
+  isCowAbducted: (index: number) => boolean;
+  setCowAbductionState: (
+    index: number,
+    state: {
+      abducted: boolean;
+      x?: number;
+      y?: number;
+      z?: number;
+      tiltX?: number;
+      tiltZ?: number;
+      visible?: boolean;
+      scale?: number;
+    }
+  ) => void;
+  mutateCowPermanently: (index: number, hexColor: string) => void;
   bumpCow: (
     index: number,
     carX: number,
@@ -94,7 +113,7 @@ export function buildWildlifeSystem(): WildlifeSystem {
   ];
 
   cowZones.forEach(([cx, cz, rad], idx) => {
-    const cow = buildChianinaWithClownHat(idx);
+    const { group: cow, whiteMat, sandMat } = buildChianinaWithClownHat(idx);
     const startX = cx + rad;
     const startZ = cz;
     const y = groundHeightAt(startX, startZ);
@@ -102,6 +121,8 @@ export function buildWildlifeSystem(): WildlifeSystem {
     group.add(cow);
     cows.push({
       group: cow,
+      whiteMat,
+      sandMat,
       centerX: cx,
       centerZ: cz,
       angle: idx * 1.3,
@@ -118,6 +139,8 @@ export function buildWildlifeSystem(): WildlifeSystem {
       worldX: startX,
       worldZ: startZ,
       headingYaw: 0,
+      abducted: false,
+      mutatedColorHex: null,
     });
   });
 
@@ -209,6 +232,7 @@ export function buildWildlifeSystem(): WildlifeSystem {
   const update = (dt: number, elapsed: number) => {
     // Cows walk forward along circular meadow paths, dodge cars with a startled hop, & stay grounded
     for (const c of cows) {
+      if (c.abducted) continue;
       c.bumpCooldown = Math.max(0, c.bumpCooldown - dt);
       c.dodgeDecayTimer = Math.max(0, c.dodgeDecayTimer - dt);
 
@@ -400,6 +424,63 @@ export function buildWildlifeSystem(): WildlifeSystem {
       mat.color.setHex(isRiso ? RISO_HEX.teal : RISO_HEX.green);
       mat.roughness = isRiso ? 0.72 : 0.65;
     }
+
+    for (const c of cows) {
+      if (c.mutatedColorHex) {
+        c.whiteMat.emissiveIntensity = isRiso ? 0.28 : 0.48;
+      }
+    }
+  };
+
+  const isCowAbducted = (index: number): boolean => {
+    return Boolean(cows[index]?.abducted);
+  };
+
+  const setCowAbductionState = (
+    index: number,
+    state: {
+      abducted: boolean;
+      x?: number;
+      y?: number;
+      z?: number;
+      tiltX?: number;
+      tiltZ?: number;
+      visible?: boolean;
+      scale?: number;
+    }
+  ) => {
+    const c = cows[index];
+    if (!c) return;
+    c.abducted = state.abducted;
+    if (state.visible !== undefined) c.group.visible = state.visible;
+    if (state.scale !== undefined) c.group.scale.setScalar(state.scale);
+    if (state.x !== undefined && state.y !== undefined && state.z !== undefined) {
+      c.worldX = state.x;
+      c.worldZ = state.z;
+      c.group.position.set(state.x, state.y, state.z);
+    }
+    if (!state.abducted) {
+      c.group.rotation.set(0, c.headingYaw, 0);
+      c.hopY = 0;
+      c.hopVy = 0;
+      c.dodgeVx = 0;
+      c.dodgeVz = 0;
+    } else if (state.tiltX !== undefined || state.tiltZ !== undefined) {
+      c.group.rotation.set(state.tiltX ?? 0, c.headingYaw, state.tiltZ ?? 0);
+    }
+  };
+
+  const mutateCowPermanently = (index: number, hexColor: string) => {
+    const c = cows[index];
+    if (!c) return;
+    c.mutatedColorHex = hexColor;
+    c.whiteMat.color.set(hexColor);
+    c.whiteMat.emissive.set(hexColor);
+    c.whiteMat.emissiveIntensity = 0.45;
+    c.whiteMat.roughness = 0.42;
+    c.sandMat.color.set(hexColor);
+    c.sandMat.emissive.set(hexColor);
+    c.sandMat.emissiveIntensity = 0.25;
   };
 
   return {
@@ -408,6 +489,9 @@ export function buildWildlifeSystem(): WildlifeSystem {
     applyTheme,
     getCowPositions: () => cows.map((c) => ({ x: c.worldX, z: c.worldZ })),
     getDuckPositions: () => ducks.map((d) => ({ x: d.x, z: d.z })),
+    isCowAbducted,
+    setCowAbductionState,
+    mutateCowPermanently,
     bumpCow,
   };
 }
@@ -439,7 +523,11 @@ function buildPinkSpiralPoop(): THREE.Group {
   return g;
 }
 
-function buildChianinaWithClownHat(idx: number): THREE.Group {
+function buildChianinaWithClownHat(idx: number): {
+  group: THREE.Group;
+  whiteMat: THREE.MeshStandardMaterial;
+  sandMat: THREE.MeshStandardMaterial;
+} {
   const g = new THREE.Group();
   const whiteMat = new THREE.MeshStandardMaterial({ color: RISO_HEX.paper, roughness: 0.78 });
   const darkMat = new THREE.MeshStandardMaterial({ color: RISO_HEX.ink, roughness: 0.7 });
@@ -513,7 +601,7 @@ function buildChianinaWithClownHat(idx: number): THREE.Group {
   tail.rotation.x = 0.2;
   g.add(tail);
 
-  return g;
+  return { group: g, whiteMat, sandMat };
 }
 
 function buildPaperDuck(): { group: THREE.Group; headMat: THREE.MeshStandardMaterial } {

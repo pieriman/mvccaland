@@ -1,8 +1,84 @@
-export type DrumGenreId =
+export type DrumPresetGenreId =
   | 'synthpop_80s'
   | 'bossa_nova'
   | 'lofi_hiphop'
   | 'electro_techno';
+
+export type DrumGenreId = DrumPresetGenreId | 'custom_roll';
+
+export type CustomRollTrackId = 'kick' | 'snare' | 'hihat' | 'clap';
+
+export type CustomRollGrid = Record<CustomRollTrackId, boolean[]>;
+
+export interface CustomRollTrackMeta {
+  id: CustomRollTrackId;
+  label: string;
+  shortLabel: string;
+  color: string;
+}
+
+export const CUSTOM_ROLL_TRACKS: readonly CustomRollTrackMeta[] = [
+  { id: 'kick', label: 'Kick', shortLabel: 'KICK', color: '#E85D4A' },
+  { id: 'snare', label: 'Snare', shortLabel: 'SNR', color: '#0078BF' },
+  { id: 'hihat', label: 'Hi-Hat', shortLabel: 'HAT', color: '#FFB511' },
+  { id: 'clap', label: 'Clap/Perc', shortLabel: 'CLAP', color: '#FF48B0' },
+];
+
+export function createEmptyCustomRollGrid(): CustomRollGrid {
+  return {
+    kick: Array<boolean>(16).fill(false),
+    snare: Array<boolean>(16).fill(false),
+    hihat: Array<boolean>(16).fill(false),
+    clap: Array<boolean>(16).fill(false),
+  };
+}
+
+export function createStarterCustomRollGrid(): CustomRollGrid {
+  return {
+    kick: [true, false, false, false, false, false, false, false, true, false, true, false, false, false, false, false],
+    snare: [false, false, false, false, true, false, false, false, false, false, false, false, true, false, false, false],
+    hihat: [true, false, true, false, true, false, true, false, true, false, true, false, true, false, true, true],
+    clap: [false, false, false, false, false, false, false, false, false, false, false, false, true, false, false, false],
+  };
+}
+
+export function toggleCustomRollCell(
+  grid: CustomRollGrid,
+  track: CustomRollTrackId,
+  step16: number
+): CustomRollGrid {
+  const idx = ((Math.floor(step16) % 16) + 16) % 16;
+  const row = grid[track].slice();
+  row[idx] = !row[idx];
+  return {
+    ...grid,
+    [track]: row,
+  };
+}
+
+export type StrumInstrumentId =
+  | 'harp'
+  | 'rhodes'
+  | 'organ'
+  | 'guitar'
+  | 'chiptune'
+  | 'vibraphone';
+
+export interface StrumInstrumentMeta {
+  id: StrumInstrumentId;
+  label: string;
+  shortLabel: string;
+  desc: string;
+}
+
+export const OMNICHORD_STRUM_INSTRUMENTS: readonly StrumInstrumentMeta[] = [
+  { id: 'harp', label: 'Arpa Omnichord', shortLabel: 'Arpa', desc: 'Suono cristallino originale Suzuki' },
+  { id: 'rhodes', label: 'Synth Rhodes', shortLabel: 'Rhodes', desc: 'E-Piano caldo e morbido' },
+  { id: 'organ', label: 'Organo Vintage', shortLabel: 'Organo', desc: 'Ricco di armoniche vintage' },
+  { id: 'guitar', label: 'Chitarra Elettrica', shortLabel: 'Chitarra', desc: 'Attacco pizzicato + corpo elettrico' },
+  { id: 'chiptune', label: '8-Bit / Chiptune', shortLabel: '8-Bit', desc: 'Onda quadra retro anni 80' },
+  { id: 'vibraphone', label: 'Campane / Vibrafono', shortLabel: 'Vibrafono', desc: 'Tintinnio metallico risonante' },
+];
 
 export type DrumVoiceName =
   | 'kick'
@@ -14,7 +90,7 @@ export type DrumVoiceName =
   | 'shaker';
 
 export interface DrumGenrePattern {
-  id: DrumGenreId;
+  id: DrumPresetGenreId;
   label: string;
   shortLabel: string;
   defaultBpm: number;
@@ -89,6 +165,7 @@ export const DRUM_GENRE_PATTERNS: readonly DrumGenrePattern[] = [
 ];
 
 export function getDrumGenrePattern(id: DrumGenreId): DrumGenrePattern {
+  if (id === 'custom_roll') return DRUM_GENRE_PATTERNS[0];
   return DRUM_GENRE_PATTERNS.find((g) => g.id === id) ?? DRUM_GENRE_PATTERNS[0];
 }
 
@@ -150,7 +227,7 @@ export interface ChordSequenceBlock {
 export interface SequencePreset {
   id: string;
   label: string;
-  genre: DrumGenreId;
+  genre: DrumPresetGenreId;
   bpm: number;
   blocks: Array<{ chordId: string; duration: ChordStepDuration }>;
 }

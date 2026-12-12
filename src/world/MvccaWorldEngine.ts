@@ -103,6 +103,10 @@ import {
   updateSpeechBubbleSprite,
 } from './nameplateBuilder';
 import { VEHICLE_COLORS } from '../services/configService';
+import {
+  UfoAbductionController,
+  createUfoAbductionController,
+} from './ufoAbductionEvent';
 
 export interface EngineCallbacks {
   onHudUpdate: (snap: WorldHudSnapshot) => void;
@@ -149,6 +153,7 @@ export class MvccaWorldEngine {
   private landmarks!: LandmarksBuildResult;
   private inflatables!: InflatablesBuildResult;
   private wildlife!: WildlifeSystem;
+  private ufoEvent!: UfoAbductionController;
   private helicopter!: HelicopterRig;
   private vehicleVisual!: VehicleVisualRig;
   private landingObstacles: LandingObstacle[] = [];
@@ -621,6 +626,17 @@ export class MvccaWorldEngine {
 
     this.wildlife = buildWildlifeSystem();
     this.scene.add(this.wildlife.group);
+
+    this.ufoEvent = createUfoAbductionController({
+      getCowPositions: () => this.wildlife.getCowPositions(),
+      getGroundY: (x, z) => groundHeightAt(x, z),
+      setCowAbductionState: (idx, state) => this.wildlife.setCowAbductionState(idx, state),
+      mutateCowPermanently: (idx, hex) => this.wildlife.mutateCowPermanently(idx, hex),
+      startTheremin: (mode) => audioSynth.startUfoTheremin(mode),
+      stopTheremin: () => audioSynth.stopUfoTheremin(),
+      playCowMoo: (force) => audioSynth.playCowMoo(force),
+    });
+    this.scene.add(this.ufoEvent.group);
 
     this.aiKarts = createAiKartsState();
     this.aiKartRigs = this.aiKarts.map((k) => {
@@ -1106,6 +1122,7 @@ export class MvccaWorldEngine {
     this.landmarks.applyTheme(theme);
     this.inflatables.applyTheme(theme);
     this.wildlife.applyTheme(theme);
+    this.ufoEvent.applyTheme(theme);
     this.helicopter.applyTheme(theme);
     this.rebuildVehicleVisual();
     this.aiKartRigs.forEach((rig) => rig.applyTheme(theme));
@@ -1897,6 +1914,15 @@ export class MvccaWorldEngine {
     }
     this.landmarks.monolithFoam.update(this.elapsed, this.weather?.windSpeedKmh ?? 10);
     this.wildlife.update(dt, this.elapsed);
+    this.ufoEvent.update(dt, {
+      mode: this.mode,
+      paused: this.paused,
+      heliPhase: this.heliPhase,
+      ridingFerris: this.ridingFerris,
+      carX: this.chassisBody.position.x,
+      carY: this.chassisBody.position.y,
+      carZ: this.chassisBody.position.z,
+    });
     this.inflatables.update(
       dt,
       this.elapsed,
@@ -2070,10 +2096,24 @@ export class MvccaWorldEngine {
     if (this.cowCooldown <= 0 && this.heliPhase === 'idle') {
       const cowPositions = this.wildlife.getCowPositions();
       for (let ci = 0; ci < cowPositions.length; ci++) {
+        if (this.wildlife.isCowAbducted(ci)) continue;
         const cowPos = cowPositions[ci];
         const dCow = Math.hypot(px - cowPos.x, pz - cowPos.z);
         if (dCow < 3.8 && py < 6.0) {
           this.cowCooldown = 0.85;
+          const triggeredUfo = this.ufoEvent.tryTriggerOnCowBump(ci, {
+            mode: this.mode,
+            paused: this.paused,
+            heliPhase: this.heliPhase,
+            ridingFerris: this.ridingFerris,
+            carX: px,
+            carY: py,
+            carZ: pz,
+          });
+          if (triggeredUfo) {
+            audioSynth.playCowMoo(true);
+            break;
+          }
           const res = this.wildlife.bumpCow(ci, px, pz, 0.35);
           audioSynth.playCowMoo();
           if (res.droppedPoop) {
@@ -2251,10 +2291,11 @@ export class MvccaWorldEngine {
   }
 
   private applyVehicleControls(dt = 0.016): void {
-    const canDrive = this.mode === 'playing' && !this.ridingFerris;
+    const ufoLocked = this.ufoEvent.areControlsLocked();
+    const canDrive = this.mode === 'playing' && !this.ridingFerris && !ufoLocked;
     let accelInput = 0;
     let steerInput = 0;
-    let braking = this.ridingFerris;
+    let braking = this.ridingFerris || ufoLocked;
 
     let rawSteerInput = 0;
     let usingAnalogSteer = false;
@@ -2443,9 +2484,16 @@ export class MvccaWorldEngine {
     this.vehicle.setSteeringValue(steerVal, 0);
     this.vehicle.setSteeringValue(steerVal, 1);
 
-    const brakeForce = braking ? 30 : Math.abs(accelInput) < 0.05 ? 2.0 : 0;
+    const brakeForce = ufoLocked ? 55 : braking ? 30 : Math.abs(accelInput) < 0.05 ? 2.0 : 0;
     for (let i = 0; i < 4; i++) {
       this.vehicle.setBrake(brakeForce, i);
+    }
+
+    if (ufoLocked) {
+      const stopFactor = Math.exp(-7.5 * dt);
+      this.chassisBody.velocity.x *= stopFactor;
+      this.chassisBody.velocity.z *= stopFactor;
+      this.chassisBody.angularVelocity.y *= stopFactor;
     }
 
     if (this.vehicleVisual) {
@@ -3424,6 +3472,21 @@ export class MvccaWorldEngine {
       return;
     }
 
+    // Panoramic camera override during 1960s UFO cow abduction (~6s lock)
+    if (this.ufoEvent.hasCameraOverride()) {
+      const target = this.ufoEvent.getCameraTarget({
+        x: this.chassisBody.position.x,
+        y: this.visualChassisY,
+        z: this.chassisBody.position.z,
+      });
+      const kUfo = 1 - Math.exp(-3.8 * dt);
+      this.currentCamPos.lerp(this._v1.set(target.camX, target.camY, target.camZ), kUfo);
+      this.currentCamLook.lerp(this._v2.set(target.lookX, target.lookY, target.lookZ), kUfo);
+      this.camera.position.copy(this.currentCamPos);
+      this.camera.lookAt(this.currentCamLook);
+      return;
+    }
+
     // Free 360 orbit while exploring: gently return behind car only after 2.6s of driving untouched
     const speed = this.chassisBody.velocity.length();
     if (!this.isDraggingCam && speed > 2.4) {
@@ -3487,6 +3550,7 @@ export class MvccaWorldEngine {
 
   public dispose(): void {
     this.disposed = true;
+    this.ufoEvent?.dispose();
     for (const id of Array.from(this.remoteVehicles.keys())) {
       this.removeRemotePlayer(id);
     }

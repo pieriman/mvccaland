@@ -41,15 +41,21 @@ import {
 import {
   CHORD_DURATION_STEPS,
   CHORD_SEQUENCE_PRESETS,
+  CUSTOM_ROLL_TRACKS,
   DRUM_GENRE_PATTERNS,
   OMNICHORD_MAX_BPM,
   OMNICHORD_MIN_BPM,
+  OMNICHORD_STRUM_INSTRUMENTS,
   clampOmnichordBpm,
+  createEmptyCustomRollGrid,
   createInitialChordSequence,
+  createStarterCustomRollGrid,
   cycleChordDuration,
+  getDrumGenrePattern,
   getStepSwingOffsetSec,
   resolveSequenceBlockAtStep,
   sixteenthDurationSec,
+  toggleCustomRollCell,
 } from './omnichordSequencer';
 import {
   BOWLING_PIN_HEAD_Z,
@@ -260,6 +266,33 @@ test('Omnichord Drum Machine exposes 4 complete 16-step genres, clamped 60-170 B
   assert.equal(getStepSwingOffsetSec(0, 100, 0.2), 0);
   assert.ok(getStepSwingOffsetSec(1, 100, 0.2) > 0);
   assert.equal(getStepSwingOffsetSec(1, 100, 0), 0);
+
+  // ROLL custom 4x16 grid + 6 Strumplate instruments
+  assert.equal(CUSTOM_ROLL_TRACKS.length, 4);
+  assert.deepEqual(
+    CUSTOM_ROLL_TRACKS.map((t) => t.id),
+    ['kick', 'snare', 'hihat', 'clap']
+  );
+  const emptyRoll = createEmptyCustomRollGrid();
+  for (const track of CUSTOM_ROLL_TRACKS) {
+    assert.equal(emptyRoll[track.id].length, 16);
+    assert.equal(emptyRoll[track.id].some(Boolean), false);
+  }
+  const toggled = toggleCustomRollCell(emptyRoll, 'kick', 4);
+  assert.equal(toggled.kick[4], true);
+  assert.equal(emptyRoll.kick[4], false); // immutable update
+  assert.equal(toggleCustomRollCell(toggled, 'kick', 4).kick[4], false);
+
+  const starterRoll = createStarterCustomRollGrid();
+  assert.equal(starterRoll.kick[0], true);
+  assert.equal(starterRoll.snare[4], true);
+  assert.equal(getDrumGenrePattern('custom_roll').id, 'synthpop_80s');
+
+  assert.equal(OMNICHORD_STRUM_INSTRUMENTS.length, 6);
+  assert.deepEqual(
+    OMNICHORD_STRUM_INSTRUMENTS.map((i) => i.id),
+    ['harp', 'rhodes', 'organ', 'guitar', 'chiptune', 'vibraphone']
+  );
 });
 
 test('Omnichord Chord Sequencer schedules mixed 4/4, 2/4, and 1/4 blocks in a seamless loop', () => {

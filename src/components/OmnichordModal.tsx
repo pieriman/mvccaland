@@ -25,20 +25,28 @@ import {
 import {
   CHORD_DURATION_OPTIONS,
   CHORD_SEQUENCE_PRESETS,
+  CUSTOM_ROLL_TRACKS,
   ChordSequenceBlock,
   ChordStepDuration,
+  CustomRollGrid,
+  CustomRollTrackId,
   DRUM_GENRE_PATTERNS,
   DrumGenreId,
   OMNICHORD_DEFAULT_BPM,
   OMNICHORD_MAX_BPM,
   OMNICHORD_MIN_BPM,
+  OMNICHORD_STRUM_INSTRUMENTS,
+  StrumInstrumentId,
   clampOmnichordBpm,
+  createEmptyCustomRollGrid,
   createInitialChordSequence,
+  createStarterCustomRollGrid,
   cycleChordDuration,
   getDrumGenrePattern,
   getStepSwingOffsetSec,
   resolveSequenceBlockAtStep,
   sixteenthDurationSec,
+  toggleCustomRollCell,
 } from '../games/omnichordSequencer';
 import { OmnichordAudioEngine } from '../games/omnichordAudioEngine';
 
@@ -96,11 +104,15 @@ export const OmnichordModal: React.FC<Props> = ({ themeStyle, onClose }) => {
   const [fxDrive, setFxDrive] = useState(0.45);
   const [fxTone, setFxTone] = useState(0.72);
 
-  // Synthesized Drum Machine state
+  // Synthesized Drum Machine state (+ Custom 16-step ROLL grid)
   const [drumEnabled, setDrumEnabled] = useState(false);
   const [drumGenre, setDrumGenre] = useState<DrumGenreId>('synthpop_80s');
   const [drumVolume, setDrumVolume] = useState(0.72);
   const [bpm, setBpm] = useState(OMNICHORD_DEFAULT_BPM);
+  const [customRollGrid, setCustomRollGrid] = useState<CustomRollGrid>(createStarterCustomRollGrid);
+
+  // 6 Strumplate Timbre Selector
+  const [strumInstrument, setStrumInstrument] = useState<StrumInstrumentId>('harp');
 
   // Block-based Chord Sequencer state
   const [seqBlocks, setSeqBlocks] = useState<ChordSequenceBlock[]>(createInitialChordSequence);
@@ -111,13 +123,15 @@ export const OmnichordModal: React.FC<Props> = ({ themeStyle, onClose }) => {
   const [draftDuration, setDraftDuration] = useState<ChordStepDuration>('4/4');
   const seqUidCounterRef = useRef(1);
 
-  // Zero-lag refs: Strumplate, piano highlight, active chord, audio engine & lookahead clock
+  // Zero-lag refs: Strumplate, piano highlight, ROLL step playhead, active chord, audio engine & clock
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const strumRef = useRef<HTMLDivElement | null>(null);
   const stringElRefs = useRef<Array<HTMLDivElement | null>>([]);
   const stringDecayTimersRef = useRef<Array<number | null>>([]);
   const keyElRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const beatLedRef = useRef<HTMLSpanElement | null>(null);
+  const rollStepDotRefs = useRef<Array<HTMLSpanElement | null>>([]);
+  const lastLitRollStepRef = useRef<number | null>(null);
 
   const isStrummingRef = useRef(false);
   const activeStrumPointerRef = useRef<number | null>(null);
@@ -135,11 +149,15 @@ export const OmnichordModal: React.FC<Props> = ({ themeStyle, onClose }) => {
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
-  // Live scheduler refs (never restart clock on slider drag or genre change!)
+  // Live scheduler refs (never restart clock on slider drag, ROLL edit, or genre change!)
   const drumEnabledRef = useRef(drumEnabled);
   drumEnabledRef.current = drumEnabled;
   const drumGenreRef = useRef(drumGenre);
   drumGenreRef.current = drumGenre;
+  const customRollGridRef = useRef(customRollGrid);
+  customRollGridRef.current = customRollGrid;
+  const strumInstrumentRef = useRef(strumInstrument);
+  strumInstrumentRef.current = strumInstrument;
   const bpmRef = useRef(bpm);
   bpmRef.current = bpm;
   const seqPlayingRef = useRef(seqPlaying);
@@ -154,6 +172,7 @@ export const OmnichordModal: React.FC<Props> = ({ themeStyle, onClose }) => {
       const eng = new OmnichordAudioEngine();
       eng.setFxParams(fxMode, fxDrive, fxTone);
       eng.setDrumVolume(drumVolume);
+      eng.setStrumInstrument(strumInstrumentRef.current);
       engineRef.current = eng;
     }
     return engineRef.current;
@@ -190,6 +209,11 @@ export const OmnichordModal: React.FC<Props> = ({ themeStyle, onClose }) => {
   useEffect(() => {
     engineRef.current?.setDrumVolume(drumVolume);
   }, [drumVolume]);
+
+  // Sync Strumplate timbre smoothly without interrupting sustained chords
+  useEffect(() => {
+    engineRef.current?.setStrumInstrument(strumInstrument);
+  }, [strumInstrument]);
 
   const stopChord = useCallback(
     (immediate = false) => {
@@ -244,6 +268,27 @@ export const OmnichordModal: React.FC<Props> = ({ themeStyle, onClose }) => {
     }, 85);
   }, []);
 
+  const highlightRollStepDom = useCallback((step16: number | null) => {
+    const prev = lastLitRollStepRef.current;
+    if (prev !== null && prev !== step16) {
+      const prevEl = rollStepDotRefs.current[prev];
+      if (prevEl) {
+        prevEl.style.backgroundColor = '';
+        prevEl.style.color = '';
+        prevEl.style.transform = '';
+      }
+    }
+    lastLitRollStepRef.current = step16;
+    if (step16 !== null) {
+      const el = rollStepDotRefs.current[step16];
+      if (el) {
+        el.style.backgroundColor = '#FFB511';
+        el.style.color = '#181818';
+        el.style.transform = 'scale(1.12)';
+      }
+    }
+  }, []);
+
   const stopClockIfIdle = useCallback(() => {
     if (!drumEnabledRef.current && !seqPlayingRef.current) {
       if (clockTimerRef.current !== null) {
@@ -251,8 +296,9 @@ export const OmnichordModal: React.FC<Props> = ({ themeStyle, onClose }) => {
         clockTimerRef.current = null;
       }
       clearScheduledUiTimers();
+      highlightRollStepDom(null);
     }
-  }, [clearScheduledUiTimers]);
+  }, [clearScheduledUiTimers, highlightRollStepDom]);
 
   const ensureClockRunning = useCallback(
     (resetSeqPhase = false) => {
@@ -295,19 +341,25 @@ export const OmnichordModal: React.FC<Props> = ({ themeStyle, onClose }) => {
             : 0;
           const drumTime = baseTime + swingOffset;
 
-          // 1. Trigger Drum Machine hit on hardware audio clock
+          // 1. Trigger Drum Machine hit on hardware audio clock (ZERO React setState per step!)
           if (drumEnabledRef.current) {
-            audio.triggerDrumStep(curGenre, step % 16, drumTime);
+            const step16 = step % 16;
+            audio.triggerDrumStep(curGenre, step16, drumTime, customRollGridRef.current);
             if (dialogRef.current) {
               dialogRef.current.dataset.drumSteps = String(audio.totalDrumStepsPlayed);
             }
-            if (step % 4 === 0) {
-              const isDownbeat = step % 16 === 0;
-              const delayMs = Math.max(0, Math.round((drumTime - now) * 1000));
+            const stepDelayMs = Math.max(0, Math.round((drumTime - now) * 1000));
+            const isBeat = step % 4 === 0;
+            const isDownbeat = step16 === 0;
+            if (isBeat || curGenre === 'custom_roll') {
               const tid = window.setTimeout(() => {
                 uiTimersRef.current.delete(tid);
-                flashBeatLed(isDownbeat);
-              }, delayMs);
+                if (!drumEnabledRef.current) return;
+                if (isBeat) flashBeatLed(isDownbeat);
+                if (drumGenreRef.current === 'custom_roll') {
+                  highlightRollStepDom(step16);
+                }
+              }, stepDelayMs);
               uiTimersRef.current.add(tid);
             }
           }
@@ -357,7 +409,7 @@ export const OmnichordModal: React.FC<Props> = ({ themeStyle, onClose }) => {
       scheduleTick();
       clockTimerRef.current = window.setInterval(scheduleTick, LOOKAHEAD_MS);
     },
-    [chordBank, chordById, flashBeatLed, getEngine, stopClockIfIdle]
+    [chordBank, chordById, flashBeatLed, getEngine, highlightRollStepDom, stopClockIfIdle]
   );
 
   // Cleanup scheduler on unmount
@@ -417,7 +469,39 @@ export const OmnichordModal: React.FC<Props> = ({ themeStyle, onClose }) => {
   const handleSelectGenre = (genreId: DrumGenreId) => {
     drumGenreRef.current = genreId;
     setDrumGenre(genreId);
+    if (genreId !== 'custom_roll') {
+      highlightRollStepDom(null);
+    }
     getEngine().unlock();
+  };
+
+  const handleToggleRollCell = (trackId: CustomRollTrackId, step16: number) => {
+    getEngine().unlock();
+    setCustomRollGrid((prev) => {
+      const next = toggleCustomRollCell(prev, trackId, step16);
+      customRollGridRef.current = next;
+      return next;
+    });
+  };
+
+  const handleClearRollGrid = () => {
+    const empty = createEmptyCustomRollGrid();
+    customRollGridRef.current = empty;
+    setCustomRollGrid(empty);
+  };
+
+  const handleStarterRollGrid = () => {
+    const starter = createStarterCustomRollGrid();
+    customRollGridRef.current = starter;
+    setCustomRollGrid(starter);
+  };
+
+  const handleSelectStrumInstrument = (instId: StrumInstrumentId) => {
+    strumInstrumentRef.current = instId;
+    setStrumInstrument(instId);
+    const eng = getEngine();
+    eng.unlock();
+    eng.setStrumInstrument(instId);
   };
 
   const handleApplyPreset = (presetId: string) => {
@@ -680,6 +764,8 @@ export const OmnichordModal: React.FC<Props> = ({ themeStyle, onClose }) => {
         data-active-voices={activeVoiceCount}
         data-render-count={renderCountRef.current}
         data-drums-on={drumEnabled ? 'true' : 'false'}
+        data-drum-genre={drumGenre}
+        data-strum-instrument={strumInstrument}
         data-seq-playing={seqPlaying ? 'true' : 'false'}
         data-seq-active-index={activeSeqIndex === null ? '' : String(activeSeqIndex)}
         className={`${
@@ -906,128 +992,274 @@ export const OmnichordModal: React.FC<Props> = ({ themeStyle, onClose }) => {
           </div>
         </div>
 
-        {/* Row 2: Synthesized Drum Machine (4 Genres + ON/OFF + Volume + BPM 60–170) */}
+        {/* Row 2: Synthesized Drum Machine (4 Genres + ROLL Custom 16-Step + ON/OFF + Volume + BPM 60–170) */}
         <div
           data-testid="omnichord-drum-section"
-          className={`mt-2 px-2.5 py-2 flex flex-wrap items-center justify-between gap-2 ${
+          className={`mt-2 px-2.5 py-2 flex flex-col gap-2 ${
             isRiso
               ? 'border-2 border-[#181818] bg-[#FAF7F0] dark:bg-[#1E2333]'
               : 'rounded-xl bg-[#1E242E]/[0.05] dark:bg-white/10 border border-black/10'
           }`}
         >
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[10px] font-extrabold uppercase tracking-wider opacity-75 flex items-center gap-1 mr-0.5">
-              <Drum className="h-3.5 w-3.5" />
-              Batteria
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] font-extrabold uppercase tracking-wider opacity-75 flex items-center gap-1 mr-0.5">
+                <Drum className="h-3.5 w-3.5" />
+                Batteria
+              </span>
 
-            <button
-              type="button"
-              data-testid="omnichord-drum-toggle"
-              aria-pressed={drumEnabled}
-              onClick={handleToggleDrums}
-              className={`px-2.5 py-1 text-[11px] font-extrabold flex items-center gap-1.5 cursor-pointer transition-colors ${
-                isRiso
-                  ? `border-2 border-[#181818] ${
-                      drumEnabled
-                        ? 'bg-[#2E8B78] text-[#FAF7F0] shadow-[2px_2px_0_#181818]'
-                        : 'bg-[#EFE9DA] text-[#181818]'
-                    }`
-                  : `rounded-lg border ${
-                      drumEnabled
-                        ? 'bg-[#2E8B78] text-white border-transparent shadow-sm'
-                        : 'bg-white text-[#1E242E] border-black/15'
-                    }`
-              }`}
-            >
-              <span
-                ref={beatLedRef}
-                aria-hidden="true"
-                className="inline-block w-2 h-2 rounded-full border border-[#181818]/50 transition-transform"
-                style={{
-                  backgroundColor: drumEnabled ? '#FFB511' : 'rgba(0,0,0,0.22)',
-                }}
-              />
-              <span>{drumEnabled ? 'ON' : 'OFF'}</span>
-            </button>
+              <button
+                type="button"
+                data-testid="omnichord-drum-toggle"
+                aria-pressed={drumEnabled}
+                onClick={handleToggleDrums}
+                className={`px-2.5 py-1 text-[11px] font-extrabold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  isRiso
+                    ? `border-2 border-[#181818] ${
+                        drumEnabled
+                          ? 'bg-[#2E8B78] text-[#FAF7F0] shadow-[2px_2px_0_#181818]'
+                          : 'bg-[#EFE9DA] text-[#181818]'
+                      }`
+                    : `rounded-lg border ${
+                        drumEnabled
+                          ? 'bg-[#2E8B78] text-white border-transparent shadow-sm'
+                          : 'bg-white text-[#1E242E] border-black/15'
+                      }`
+                }`}
+              >
+                <span
+                  ref={beatLedRef}
+                  aria-hidden="true"
+                  className="inline-block w-2 h-2 rounded-full border border-[#181818]/50 transition-transform"
+                  style={{
+                    backgroundColor: drumEnabled ? '#FFB511' : 'rgba(0,0,0,0.22)',
+                  }}
+                />
+                <span>{drumEnabled ? 'ON' : 'OFF'}</span>
+              </button>
 
-            <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Genere batteria elettronica">
-              {DRUM_GENRE_PATTERNS.map((g) => {
-                const active = drumGenre === g.id;
-                return (
-                  <button
-                    key={g.id}
-                    type="button"
-                    data-testid={`omnichord-drum-genre-${g.id}`}
-                    aria-pressed={active}
-                    onClick={() => handleSelectGenre(g.id)}
-                    className={`px-2 py-1 text-[11px] font-extrabold cursor-pointer transition-colors ${
-                      isRiso
-                        ? `border border-[#181818] ${
-                            active
-                              ? 'bg-[#0078BF] text-[#FAF7F0]'
-                              : 'bg-[#FAF7F0] text-[#181818] hover:bg-[#EFE9DA]'
-                          }`
-                        : `rounded-lg ${
-                            active
-                              ? 'bg-[#2C6B9E] text-white shadow-sm'
-                              : 'bg-white/85 text-[#1E242E] hover:bg-white border border-black/10'
-                          }`
-                    }`}
-                  >
-                    {g.label}
-                  </button>
-                );
-              })}
+              <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Genere batteria elettronica">
+                {DRUM_GENRE_PATTERNS.map((g) => {
+                  const active = drumGenre === g.id;
+                  return (
+                    <button
+                      key={g.id}
+                      type="button"
+                      data-testid={`omnichord-drum-genre-${g.id}`}
+                      aria-pressed={active}
+                      onClick={() => handleSelectGenre(g.id)}
+                      className={`px-2 py-1 text-[11px] font-extrabold cursor-pointer transition-colors ${
+                        isRiso
+                          ? `border border-[#181818] ${
+                              active
+                                ? 'bg-[#0078BF] text-[#FAF7F0]'
+                                : 'bg-[#FAF7F0] text-[#181818] hover:bg-[#EFE9DA]'
+                            }`
+                          : `rounded-lg ${
+                              active
+                                ? 'bg-[#2C6B9E] text-white shadow-sm'
+                                : 'bg-white/85 text-[#1E242E] hover:bg-white border border-black/10'
+                            }`
+                      }`}
+                    >
+                      {g.label}
+                    </button>
+                  );
+                })}
+
+                <button
+                  type="button"
+                  data-testid="omnichord-drum-genre-custom_roll"
+                  aria-pressed={drumGenre === 'custom_roll'}
+                  onClick={() => handleSelectGenre('custom_roll')}
+                  className={`px-2 py-1 text-[11px] font-extrabold cursor-pointer transition-colors ${
+                    isRiso
+                      ? `border-2 border-[#181818] ${
+                          drumGenre === 'custom_roll'
+                            ? 'bg-[#FF48B0] text-[#FAF7F0] shadow-[2px_2px_0_#181818]'
+                            : 'bg-[#FFB511] text-[#181818] hover:bg-[#FFC73B]'
+                        }`
+                      : `rounded-lg border ${
+                          drumGenre === 'custom_roll'
+                            ? 'bg-[#E85D4A] text-white border-transparent shadow-sm'
+                            : 'bg-[#FFB511]/85 text-[#1E242E] border-black/15 hover:bg-[#FFB511]'
+                        }`
+                  }`}
+                >
+                  ROLL (Custom)
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 text-[11px] font-extrabold">
+              <label className="flex items-center gap-1.5">
+                <span className="opacity-75">Vol</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={Math.round(drumVolume * 100)}
+                  onChange={(e) => setDrumVolume(Number(e.target.value) / 100)}
+                  aria-label="Volume Batteria"
+                  data-testid="omnichord-drum-volume"
+                  className="w-16 sm:w-20 accent-[#2E8B78] cursor-pointer"
+                />
+                <span className="w-7 text-right tabular-nums text-[10px] opacity-80">
+                  {Math.round(drumVolume * 100)}%
+                </span>
+              </label>
+
+              <label className="flex items-center gap-1.5">
+                <span className="opacity-75">BPM</span>
+                <input
+                  type="range"
+                  min={OMNICHORD_MIN_BPM}
+                  max={OMNICHORD_MAX_BPM}
+                  value={bpm}
+                  onChange={(e) => {
+                    const next = clampOmnichordBpm(Number(e.target.value));
+                    bpmRef.current = next;
+                    setBpm(next);
+                  }}
+                  aria-label="Tempo BPM"
+                  data-testid="omnichord-bpm-slider"
+                  className="w-20 sm:w-24 accent-[#E85D4A] cursor-pointer"
+                />
+                <span
+                  data-testid="omnichord-bpm-readout"
+                  className={`px-1.5 py-0.5 text-[11px] font-extrabold tabular-nums ${
+                    isRiso
+                      ? 'border border-[#181818] bg-[#FFB511] text-[#181818]'
+                      : 'rounded-md bg-white border border-black/15 text-[#1E242E]'
+                  }`}
+                >
+                  {bpm}
+                </span>
+              </label>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 text-[11px] font-extrabold">
-            <label className="flex items-center gap-1.5">
-              <span className="opacity-75">Vol</span>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                value={Math.round(drumVolume * 100)}
-                onChange={(e) => setDrumVolume(Number(e.target.value) / 100)}
-                aria-label="Volume Batteria"
-                data-testid="omnichord-drum-volume"
-                className="w-16 sm:w-20 accent-[#2E8B78] cursor-pointer"
-              />
-              <span className="w-7 text-right tabular-nums text-[10px] opacity-80">
-                {Math.round(drumVolume * 100)}%
-              </span>
-            </label>
+          {/* Interactive 16-Step × 4-Track ROLL Sequencer Grid (Zero-Lag DOM Playhead) */}
+          {drumGenre === 'custom_roll' && (
+            <div
+              data-testid="omnichord-roll-grid"
+              className={`p-2 ${
+                isRiso
+                  ? 'border-2 border-[#181818] bg-[#EFE9DA] dark:bg-[#191D2B]'
+                  : 'rounded-xl bg-black/[0.04] dark:bg-black/25 border border-black/10'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                <span className="text-[10px] font-extrabold uppercase tracking-wider opacity-80">
+                  ROLL · Crea il tuo ritmo (16 step × 4 tracce · {bpm} BPM)
+                </span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    data-testid="omnichord-roll-starter"
+                    onClick={handleStarterRollGrid}
+                    className={`px-1.5 py-0.5 text-[10px] font-bold cursor-pointer ${
+                      isRiso
+                        ? 'border border-[#181818] bg-[#FAF7F0] text-[#181818] hover:bg-white'
+                        : 'rounded bg-white/85 text-[#1E242E] border border-black/15 hover:bg-white'
+                    }`}
+                  >
+                    Base
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="omnichord-roll-clear"
+                    onClick={handleClearRollGrid}
+                    className={`px-1.5 py-0.5 text-[10px] font-bold cursor-pointer flex items-center gap-0.5 ${
+                      isRiso
+                        ? 'border border-[#181818] bg-[#FAF7F0] text-[#181818] hover:bg-white'
+                        : 'rounded bg-white/85 text-[#1E242E] border border-black/15 hover:bg-white'
+                    }`}
+                  >
+                    <Trash2 className="h-2.5 w-2.5" />
+                    <span>Pulisci</span>
+                  </button>
+                </div>
+              </div>
 
-            <label className="flex items-center gap-1.5">
-              <span className="opacity-75">BPM</span>
-              <input
-                type="range"
-                min={OMNICHORD_MIN_BPM}
-                max={OMNICHORD_MAX_BPM}
-                value={bpm}
-                onChange={(e) => {
-                  const next = clampOmnichordBpm(Number(e.target.value));
-                  bpmRef.current = next;
-                  setBpm(next);
-                }}
-                aria-label="Tempo BPM"
-                data-testid="omnichord-bpm-slider"
-                className="w-20 sm:w-24 accent-[#E85D4A] cursor-pointer"
-              />
-              <span
-                data-testid="omnichord-bpm-readout"
-                className={`px-1.5 py-0.5 text-[11px] font-extrabold tabular-nums ${
-                  isRiso
-                    ? 'border border-[#181818] bg-[#FFB511] text-[#181818]'
-                    : 'rounded-md bg-white border border-black/15 text-[#1E242E]'
-                }`}
-              >
-                {bpm}
-              </span>
-            </label>
-          </div>
+              <div className="w-full">
+                <div className="space-y-1">
+                  {/* Step 1..16 playhead numbers (DOM-updated directly via ref for 0 lag) */}
+                  <div className="grid grid-cols-[42px_repeat(16,minmax(0,1fr))] sm:grid-cols-[66px_repeat(16,minmax(0,1fr))] gap-0.5 sm:gap-1 items-center">
+                    <div className="text-[8px] sm:text-[9px] font-extrabold uppercase opacity-60">Step</div>
+                    {Array.from({ length: 16 }, (_, s) => {
+                      const isBeatHead = s % 4 === 0;
+                      return (
+                        <span
+                          key={s}
+                          ref={(node) => {
+                            rollStepDotRefs.current[s] = node;
+                          }}
+                          className={`text-center text-[8px] sm:text-[9px] font-extrabold tabular-nums py-0.5 transition-transform ${
+                            isRiso ? '' : 'rounded-sm'
+                          } ${isBeatHead ? 'opacity-95 underline' : 'opacity-60'}`}
+                        >
+                          {s + 1}
+                        </span>
+                      );
+                    })}
+                  </div>
+
+                  {/* 4 Tracks: Kick, Snare, Hi-Hat, Clap/Perc */}
+                  {CUSTOM_ROLL_TRACKS.map((track) => {
+                    const row = customRollGrid[track.id];
+                    return (
+                      <div
+                        key={track.id}
+                        className="grid grid-cols-[42px_repeat(16,minmax(0,1fr))] sm:grid-cols-[66px_repeat(16,minmax(0,1fr))] gap-0.5 sm:gap-1 items-center"
+                      >
+                        <div className="text-[9px] sm:text-[10px] font-extrabold tracking-tight truncate pr-0.5 sm:pr-1 flex items-center gap-1">
+                          <span
+                            aria-hidden="true"
+                            className="inline-block w-1.5 h-1.5 sm:w-2 sm:h-2 shrink-0 border border-[#181818]/40"
+                            style={{ backgroundColor: track.color }}
+                          />
+                          <span className="sm:hidden">{track.shortLabel}</span>
+                          <span className="hidden sm:inline">{track.label}</span>
+                        </div>
+                        {row.map((active, stepIdx) => {
+                          const isBeatBlockAlt = Math.floor(stepIdx / 4) % 2 === 1;
+                          return (
+                            <button
+                              key={stepIdx}
+                              type="button"
+                              data-testid={`roll-cell-${track.id}-${stepIdx}`}
+                              aria-label={`${track.label} step ${stepIdx + 1}`}
+                              aria-pressed={active}
+                              onClick={() => handleToggleRollCell(track.id, stepIdx)}
+                              className={`h-7 sm:h-7 cursor-pointer select-none transition-transform active:scale-95 ${
+                                isRiso
+                                  ? `border border-[#181818] ${
+                                      active
+                                        ? 'shadow-[1px_1px_0_#181818]'
+                                        : isBeatBlockAlt
+                                          ? 'bg-[#DDD4C2] hover:bg-white'
+                                          : 'bg-[#FAF7F0] hover:bg-white'
+                                    }`
+                                  : `rounded border ${
+                                      active
+                                        ? 'border-transparent shadow-sm'
+                                        : isBeatBlockAlt
+                                          ? 'bg-white/60 border-black/15 hover:bg-white/80'
+                                          : 'bg-white/90 border-black/15 hover:bg-white'
+                                    }`
+                              }`}
+                              style={active ? { backgroundColor: track.color } : undefined}
+                            />
+                          );
+                        })}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Row 3: Block-Based Chord Sequencer (36 chords + 4/4, 2/4, 1/4 + PLAY SEQUENZA loop) */}
@@ -1411,7 +1643,7 @@ export const OmnichordModal: React.FC<Props> = ({ themeStyle, onClose }) => {
             )}
           </div>
 
-          {/* 14-String Zero-Lag Electronic Harp Strumplate (NO setState on pointermove!) */}
+          {/* 14-String Zero-Lag Electronic Harp Strumplate + 6 Timbre Selector (NO setState on pointermove!) */}
           <div
             className={`p-2.5 sm:p-3 flex flex-col justify-between ${
               isRiso
@@ -1425,6 +1657,43 @@ export const OmnichordModal: React.FC<Props> = ({ themeStyle, onClose }) => {
                 2. Strumplate (14 corde)
               </span>
               <span className="text-[#FFB511]">{selectedChord.name}</span>
+            </div>
+
+            {/* 6 Synthesized Strumplate Instruments Selector */}
+            <div
+              role="group"
+              aria-label="Strumento note Strumplate"
+              data-testid="omnichord-instrument-selector"
+              className="grid grid-cols-3 gap-1 mb-2"
+            >
+              {OMNICHORD_STRUM_INSTRUMENTS.map((inst) => {
+                const active = strumInstrument === inst.id;
+                return (
+                  <button
+                    key={inst.id}
+                    type="button"
+                    data-testid={`omnichord-inst-${inst.id}`}
+                    title={inst.desc}
+                    aria-pressed={active}
+                    onClick={() => handleSelectStrumInstrument(inst.id)}
+                    className={`px-1.5 py-1 text-[10px] font-extrabold truncate cursor-pointer transition-colors ${
+                      isRiso
+                        ? `border ${
+                            active
+                              ? 'border-[#FFB511] bg-[#FFB511] text-[#181818]'
+                              : 'border-[#FAF7F0]/35 bg-[#2A2A2A] text-[#FAF7F0] hover:bg-[#383838]'
+                          }`
+                        : `rounded-md ${
+                            active
+                              ? 'bg-[#FFB511] text-[#1E242E] shadow-sm'
+                              : 'bg-white/10 text-white/85 hover:bg-white/20'
+                          }`
+                    }`}
+                  >
+                    {inst.shortLabel}
+                  </button>
+                );
+              })}
             </div>
 
             <div
