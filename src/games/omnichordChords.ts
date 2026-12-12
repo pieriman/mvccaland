@@ -74,7 +74,7 @@ const QUALITY_COLORS: Record<ChordQuality, string> = {
   '7th': '#FF48B0',
 };
 
-function midiToFreq(midi: number): number {
+export function midiToFreq(midi: number): number {
   return Math.round(440 * Math.pow(2, (midi - 69) / 12) * 100) / 100;
 }
 
@@ -160,4 +160,135 @@ export function buildWaveShaperCurve(
     }
   }
   return curve;
+}
+
+// ============================================================================
+// 2-OCTAVE CHROMATIC MELODIC KEYBOARD (24 keys w/ Flats + PC QWERTY Mapping)
+// ============================================================================
+export type KeyboardOctaveShift = -1 | 0 | 1;
+
+export interface PianoKeyDef {
+  index: number;
+  semitone: number; // 0..11 within octave
+  midi: number;
+  noteName: string; // e.g. 'C', 'Db', 'D', 'Eb', ...
+  fullLabel: string; // e.g. 'C4', 'Db4'
+  isBlack: boolean;
+  whiteIndex: number; // 0..13 for positioning black keys cleanly over white keys
+  keyHint: string; // PC QWERTY shortcut label
+  freq: number;
+}
+
+const CHROMATIC_NOTE_NAMES: readonly { name: string; isBlack: boolean }[] = [
+  { name: 'C', isBlack: false },
+  { name: 'Db', isBlack: true },
+  { name: 'D', isBlack: false },
+  { name: 'Eb', isBlack: true },
+  { name: 'E', isBlack: false },
+  { name: 'F', isBlack: false },
+  { name: 'Gb', isBlack: true },
+  { name: 'G', isBlack: false },
+  { name: 'Ab', isBlack: true },
+  { name: 'A', isBlack: false },
+  { name: 'Bb', isBlack: true },
+  { name: 'B', isBlack: false },
+];
+
+// Standard DAW 2-octave PC QWERTY layout:
+// Lower octave (C..B): Z S X D C V G B H N J M
+// Upper octave (C..B): Q 2 W 3 E R 5 T 6 Y 7 U
+export const TWO_OCTAVE_QWERTY_HINTS: readonly string[] = [
+  'Z', 'S', 'X', 'D', 'C', 'V', 'G', 'B', 'H', 'N', 'J', 'M',
+  'Q', '2', 'W', '3', 'E', 'R', '5', 'T', '6', 'Y', '7', 'U',
+];
+
+export const KEYBOARD_KEY_TO_INDEX: Readonly<Record<string, number>> = (() => {
+  const map: Record<string, number> = {};
+  TWO_OCTAVE_QWERTY_HINTS.forEach((hint, idx) => {
+    map[hint] = idx;
+  });
+  return map;
+})();
+
+export function buildTwoOctaveKeyboard(octaveShift: KeyboardOctaveShift = 0): PianoKeyDef[] {
+  const clampedShift: KeyboardOctaveShift =
+    octaveShift <= -1 ? -1 : octaveShift >= 1 ? 1 : 0;
+  // Base MIDI 48 = C3 when shift = -1, MIDI 60 = C4 when shift = 0, MIDI 72 = C5 when shift = +1
+  const baseOctave = 4 + clampedShift;
+  const baseMidi = 60 + clampedShift * 12;
+
+  const keys: PianoKeyDef[] = [];
+  let whiteCounter = -1;
+
+  for (let i = 0; i < 24; i++) {
+    const semitone = i % 12;
+    const octOffset = Math.floor(i / 12);
+    const meta = CHROMATIC_NOTE_NAMES[semitone];
+    if (!meta.isBlack) {
+      whiteCounter += 1;
+    }
+    const midi = baseMidi + i;
+    keys.push({
+      index: i,
+      semitone,
+      midi,
+      noteName: meta.name,
+      fullLabel: `${meta.name}${baseOctave + octOffset}`,
+      isBlack: meta.isBlack,
+      whiteIndex: whiteCounter,
+      keyHint: TWO_OCTAVE_QWERTY_HINTS[i],
+      freq: midiToFreq(midi),
+    });
+  }
+
+  return keys;
+}
+
+// ============================================================================
+// THEREMIN CONTINUOUS PITCH & CHORD QUANTIZATION (C3 -> C6)
+// ============================================================================
+export const THEREMIN_MIN_FREQ = 130.81; // C3 (MIDI 48)
+export const THEREMIN_MAX_FREQ = 1046.5; // C6 (MIDI 84)
+
+export function thereminNormXToFreq(normX: number): number {
+  const x = Math.max(0, Math.min(1, normX));
+  // Musical exponential pitch mapping across 3 octaves (C3 -> C6)
+  return THEREMIN_MIN_FREQ * Math.pow(THEREMIN_MAX_FREQ / THEREMIN_MIN_FREQ, x);
+}
+
+/**
+ * Quantizes any frequency within C3..C6 to the nearest harmonic pitch of the active chord
+ * across all octaves in range. Used when Theremin "Intonato sull'Accordo" mode is active.
+ */
+export function snapFreqToChord(rawFreq: number, chordFreqs: readonly number[]): number {
+  if (!Number.isFinite(rawFreq) || rawFreq <= 0 || chordFreqs.length === 0) {
+    return THEREMIN_MIN_FREQ;
+  }
+
+  // Extract unique pitch classes (MIDI % 12) from chord frequencies
+  const pitchClasses = new Set<number>();
+  for (let i = 0; i < chordFreqs.length; i++) {
+    const f = chordFreqs[i];
+    if (f > 0) {
+      const midi = Math.round(69 + 12 * Math.log2(f / 440));
+      pitchClasses.add(((midi % 12) + 12) % 12);
+    }
+  }
+  if (pitchClasses.size === 0) return rawFreq;
+
+  const rawMidi = 69 + 12 * Math.log2(rawFreq / 440);
+  let bestMidi = Math.round(rawMidi);
+  let bestDist = Infinity;
+
+  for (let midi = 48; midi <= 84; midi++) {
+    const pc = midi % 12;
+    if (!pitchClasses.has(pc)) continue;
+    const dist = Math.abs(midi - rawMidi);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestMidi = midi;
+    }
+  }
+
+  return midiToFreq(bestMidi);
 }

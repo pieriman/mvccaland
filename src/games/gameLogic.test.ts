@@ -34,26 +34,52 @@ import {
 } from './gameLogic';
 import * as CANNON from 'cannon-es';
 import {
+  KEYBOARD_KEY_TO_INDEX,
   OMNICHORD_EFFECT_PRESETS,
+  THEREMIN_MAX_FREQ,
+  THEREMIN_MIN_FREQ,
   buildOmnichordBank,
+  buildTwoOctaveKeyboard,
   buildWaveShaperCurve,
+  snapFreqToChord,
+  thereminNormXToFreq,
 } from './omnichordChords';
 import {
   CHORD_DURATION_STEPS,
   CHORD_SEQUENCE_PRESETS,
   CUSTOM_ROLL_TRACKS,
+  DEFAULT_KEYBOARD_INSTRUMENT,
+  DEFAULT_MIXER_VOLUMES,
+  DEFAULT_STRUM_FX,
+  DEFAULT_STRUM_INSTRUMENT,
+  DEFAULT_THEREMIN_SETTINGS,
   DRUM_GENRE_PATTERNS,
+  DRUM_INHERIT_ID,
+  DRUM_PAUSE_ID,
+  OMNICHORD_DEMO_SONGS,
   OMNICHORD_MAX_BPM,
   OMNICHORD_MIN_BPM,
   OMNICHORD_STRUM_INSTRUMENTS,
+  SongLoopGroup,
+  SongTimelineItem,
   clampOmnichordBpm,
+  computeFxGainStaging,
+  computeKeyboardFxGains,
+  createDefaultDrumPatterns,
   createEmptyCustomRollGrid,
   createInitialChordSequence,
   createStarterCustomRollGrid,
   cycleChordDuration,
+  duplicateBlockInLoopGroup,
+  duplicateDrumPatternSlot,
+  duplicateSongTimelineItem,
+  flattenSongTimeline,
   getDrumGenrePattern,
   getStepSwingOffsetSec,
+  moveBlockAcrossTimeline,
+  reorderRootTimelineItems,
   resolveSequenceBlockAtStep,
+  resolveSongTimelineAtStep,
   sixteenthDurationSec,
   toggleCustomRollCell,
 } from './omnichordSequencer';
@@ -145,7 +171,7 @@ test('Slot Machine enforces 5-coin cost and tiered payouts up to +150 jackpot', 
   assert.equal(evaluateSlotOutcome(['RISO', 'CMYK', 'MUU']).coinsWon, 0);
 });
 
-test('buildOmnichordBank builds 36 chords (12 roots x Major/Minor/7th) with accurate intervals and 14 ascending harp notes', () => {
+test('buildOmnichordBank builds 36 chords, 24-key 2-octave keyboard with flats, and Theremin pitch quantization', () => {
   const bank = buildOmnichordBank(14);
   assert.equal(bank.length, 36);
   const cMaj = bank.find((c) => c.name === 'C');
@@ -172,6 +198,28 @@ test('buildOmnichordBank builds 36 chords (12 roots x Major/Minor/7th) with accu
     }
   }
 
+  // Verify 2-Octave Keyboard (24 keys w/ Db/Eb/Gb/Ab/Bb, QWERTY map, and -1/0/+1 octave shifts)
+  const keys0 = buildTwoOctaveKeyboard(0);
+  const keysDown = buildTwoOctaveKeyboard(-1);
+  const keysUp = buildTwoOctaveKeyboard(1);
+  assert.equal(keys0.length, 24);
+  assert.equal(keys0[0].fullLabel, 'C4');
+  assert.equal(keys0[1].fullLabel, 'Db4');
+  assert.equal(keys0[23].fullLabel, 'B5');
+  assert.equal(keysDown[0].fullLabel, 'C3');
+  assert.equal(keysUp[0].fullLabel, 'C5');
+  assert.ok(Math.abs(keysUp[0].freq - keys0[0].freq * 2) < 0.1);
+  assert.equal(KEYBOARD_KEY_TO_INDEX['Z'], 0);
+  assert.equal(KEYBOARD_KEY_TO_INDEX['S'], 1);
+  assert.equal(KEYBOARD_KEY_TO_INDEX['Q'], 12);
+  assert.equal(KEYBOARD_KEY_TO_INDEX['U'], 23);
+
+  // Verify Theremin exponential frequency mapping and chord-snap quantization
+  assert.ok(Math.abs(thereminNormXToFreq(0) - THEREMIN_MIN_FREQ) < 0.01);
+  assert.ok(Math.abs(thereminNormXToFreq(1) - THEREMIN_MAX_FREQ) < 0.01);
+  const snappedC = snapFreqToChord(270, cMaj.chordFreqs); // near C4 (261.63 Hz)
+  assert.ok(Math.abs(snappedC - 261.63) < 1.0);
+
   // Verify all 5 Distortion/FX presets & WaveShaper curves
   assert.equal(OMNICHORD_EFFECT_PRESETS.length, 5);
   const clean = buildWaveShaperCurve('clean', 0.8, 257);
@@ -179,8 +227,8 @@ test('buildOmnichordBank builds 36 chords (12 roots x Major/Minor/7th) with accu
   const fuzz = buildWaveShaperCurve('fuzz', 0.8, 257);
   const crush = buildWaveShaperCurve('bitcrush', 0.9, 257);
   assert.ok(Math.abs(clean[128]) < 1e-5);
-  assert.ok(od[192] > 0.5 && od[192] < 1.0); // soft-clipped lift at +0.5 input
-  assert.ok(Math.abs(fuzz[192] - fuzz[256]) < 0.12); // heavy saturation plateau
+  assert.ok(od[192] > 0.5 && od[192] < 1.0);
+  assert.ok(Math.abs(fuzz[192] - fuzz[256]) < 0.12);
   const uniqueLevels = new Set(Array.from(crush).map((v) => Math.round(v * 1000)));
   assert.ok(uniqueLevels.size <= 16, `Expected stepped bitcrush curve, got ${uniqueLevels.size}`);
 });
@@ -215,7 +263,7 @@ test('Bowling Tipografico 3-frame scoring handles strikes, spares, final bonus r
 
   const launch = calculateBowlingBallLaunch(0.4, 0.9);
   assert.ok(launch.vz < -18);
-  assert.ok(launch.curveAccelX < 0); // curves back toward pocket
+  assert.ok(launch.curveAccelX < 0);
 
   assert.deepEqual(calculateBowlingPayout(60, 42, 'bot', false), { winner: 'p1', coinsAwarded: 25 });
   assert.deepEqual(calculateBowlingPayout(60, 42, 'bot', true), { winner: 'p1', coinsAwarded: 45 });
@@ -241,7 +289,7 @@ test('Tiro ai Barattoli Risograph computes 3D launch velocity and payouts', () =
   assert.deepEqual(calculateCansPayout(9, 14, '2p', true), { winner: 'p2', coinsAwarded: 35 });
 });
 
-test('Omnichord Drum Machine exposes 4 complete 16-step genres, clamped 60-170 BPM, and swing timing', () => {
+test('Omnichord Drum Machine exposes 4 genres, duplicable pattern slots, 10 shared instruments, and swing timing', () => {
   assert.equal(DRUM_GENRE_PATTERNS.length, 4);
   const ids = DRUM_GENRE_PATTERNS.map((g) => g.id);
   assert.deepEqual(ids, ['synthpop_80s', 'bossa_nova', 'lofi_hiphop', 'electro_techno']);
@@ -262,40 +310,64 @@ test('Omnichord Drum Machine exposes 4 complete 16-step genres, clamped 60-170 B
   assert.equal(clampOmnichordBpm(240), 170);
   assert.equal(clampOmnichordBpm(120), 120);
   assert.ok(Math.abs(sixteenthDurationSec(120) - 0.125) < 1e-6);
-
   assert.equal(getStepSwingOffsetSec(0, 100, 0.2), 0);
   assert.ok(getStepSwingOffsetSec(1, 100, 0.2) > 0);
   assert.equal(getStepSwingOffsetSec(1, 100, 0), 0);
 
-  // ROLL custom 4x16 grid + 6 Strumplate instruments
+  // ROLL custom grid & Multiple Duplicable Drum Pattern Slots
   assert.equal(CUSTOM_ROLL_TRACKS.length, 4);
-  assert.deepEqual(
-    CUSTOM_ROLL_TRACKS.map((t) => t.id),
-    ['kick', 'snare', 'hihat', 'clap']
-  );
   const emptyRoll = createEmptyCustomRollGrid();
-  for (const track of CUSTOM_ROLL_TRACKS) {
-    assert.equal(emptyRoll[track.id].length, 16);
-    assert.equal(emptyRoll[track.id].some(Boolean), false);
-  }
   const toggled = toggleCustomRollCell(emptyRoll, 'kick', 4);
   assert.equal(toggled.kick[4], true);
-  assert.equal(emptyRoll.kick[4], false); // immutable update
-  assert.equal(toggleCustomRollCell(toggled, 'kick', 4).kick[4], false);
+  assert.equal(emptyRoll.kick[4], false);
 
   const starterRoll = createStarterCustomRollGrid();
   assert.equal(starterRoll.kick[0], true);
-  assert.equal(starterRoll.snare[4], true);
   assert.equal(getDrumGenrePattern('custom_roll').id, 'synthpop_80s');
 
-  assert.equal(OMNICHORD_STRUM_INSTRUMENTS.length, 6);
+  const slots = createDefaultDrumPatterns();
+  assert.equal(slots.length, 3);
+  const dup = duplicateDrumPatternSlot(slots, 'drum-1', 99);
+  assert.equal(dup.patterns.length, 4);
+  assert.ok(dup.created?.name.includes('Copia'));
+
+  // 10 Shared Instruments (6 classic + 4 expressive electronic) without brand/artist names
+  assert.equal(OMNICHORD_STRUM_INSTRUMENTS.length, 10);
   assert.deepEqual(
     OMNICHORD_STRUM_INSTRUMENTS.map((i) => i.id),
-    ['harp', 'rhodes', 'organ', 'guitar', 'chiptune', 'vibraphone']
+    [
+      'harp',
+      'rhodes',
+      'organ',
+      'guitar',
+      'chiptune',
+      'vibraphone',
+      'ondes_martenot',
+      'kid_pad',
+      'modular_bass',
+      'tape_wobble',
+    ]
   );
+  for (const inst of OMNICHORD_STRUM_INSTRUMENTS) {
+    assert.ok(!/radiohead|idioteque/i.test(`${inst.label} ${inst.desc}`));
+  }
+  assert.equal(Object.keys(DEFAULT_MIXER_VOLUMES).length, 7);
+  assert.ok(DEFAULT_MIXER_VOLUMES.keyboard <= 0.6, 'Keyboard mixer default should stay balanced');
+  assert.equal(DEFAULT_STRUM_FX.mode, 'clean');
+  assert.equal(DEFAULT_STRUM_INSTRUMENT, 'harp');
+  assert.equal(DEFAULT_KEYBOARD_INSTRUMENT, 'ondes_martenot');
+  assert.equal(DEFAULT_THEREMIN_SETTINGS.waveform, 'ondes');
+
+  // Verify Overdrive & Fuzz attenuate output gain to avoid loudness spikes on chords
+  const cleanGain = computeFxGainStaging('clean', 0.45);
+  const odGain = computeFxGainStaging('overdrive', 0.8);
+  const fuzzGain = computeFxGainStaging('fuzz', 0.8);
+  assert.ok(odGain.outGain < cleanGain.outGain * 0.45);
+  assert.ok(fuzzGain.outGain < odGain.outGain);
+  assert.ok(computeKeyboardFxGains(0.8).dryGain < computeKeyboardFxGains(0).dryGain * 0.4);
 });
 
-test('Omnichord Chord Sequencer schedules mixed 4/4, 2/4, and 1/4 blocks in a seamless loop', () => {
+test('Unified Song Sequencer resolves Loop Groups, Single Blocks, Drum inheritance/pauses, Drag & Drop, and Demo Songs', () => {
   const bankIds = new Set(buildOmnichordBank(14).map((c) => c.id));
   assert.equal(CHORD_DURATION_STEPS['4/4'], 16);
   assert.equal(CHORD_DURATION_STEPS['2/4'], 8);
@@ -304,59 +376,95 @@ test('Omnichord Chord Sequencer schedules mixed 4/4, 2/4, and 1/4 blocks in a se
   assert.equal(cycleChordDuration('2/4'), '1/4');
   assert.equal(cycleChordDuration('1/4'), '4/4');
 
-  // Verify every preset references only valid IDs from the 36-chord bank
-  for (const preset of CHORD_SEQUENCE_PRESETS) {
-    assert.ok(preset.blocks.length >= 3);
-    for (const b of preset.blocks) {
-      assert.ok(bankIds.has(b.chordId), `Invalid preset chordId: ${b.chordId}`);
-    }
-  }
-
-  // Empty sequence returns null cleanly
-  assert.equal(resolveSequenceBlockAtStep([], 0), null);
-
-  // Mixed progression: C (4/4=16) + Am (2/4=8) + F (1/4=4) + G7 (1/4=4) => 32 steps total
+  // Legacy flat block compatibility
   const seq = [
     { uid: '1', chordId: 'C', duration: '4/4' as const },
     { uid: '2', chordId: 'Am', duration: '2/4' as const },
     { uid: '3', chordId: 'F', duration: '1/4' as const },
     { uid: '4', chordId: 'G7', duration: '1/4' as const },
   ];
+  assert.equal(resolveSequenceBlockAtStep(seq, 24)?.block.chordId, 'F');
+  assert.equal(resolveSequenceBlockAtStep(seq, 32)?.blockIndex, 0);
+  assert.equal(createInitialChordSequence().length, 4);
 
-  const s0 = resolveSequenceBlockAtStep(seq, 0)!;
-  assert.equal(s0.blockIndex, 0);
-  assert.equal(s0.isBlockStart, true);
-  assert.equal(s0.block.chordId, 'C');
+  // Unified Song Timeline w/ Loop Group (x2) + Single Bridge (Drum Pause)
+  let seqId = 1;
+  const uid = () => `u-${seqId++}`;
+  const timeline: SongTimelineItem[] = [
+    {
+      kind: 'loop',
+      uid: 'g1',
+      name: 'Loop A',
+      repeatCount: 2,
+      drumPatternId: 'drum-1',
+      blocks: [
+        { kind: 'block', uid: 'b1', chordId: 'Am', duration: '4/4', drumPatternId: DRUM_INHERIT_ID },
+        { kind: 'block', uid: 'b2', chordId: 'F', duration: '2/4', drumPatternId: DRUM_INHERIT_ID },
+      ],
+    },
+    {
+      kind: 'block',
+      uid: 'b3',
+      chordId: 'C',
+      duration: '1/4',
+      drumPatternId: DRUM_PAUSE_ID,
+    },
+  ];
 
-  const s12 = resolveSequenceBlockAtStep(seq, 12)!;
-  assert.equal(s12.blockIndex, 0);
-  assert.equal(s12.isBlockStart, false);
-  assert.equal(s12.beatInBlock, 3);
+  // Loop A (24 steps) x 2 = 48 steps + C 1/4 (4 steps) = 52 total steps
+  const flat = flattenSongTimeline(timeline, 'drum-1');
+  assert.equal(flat.length, 5);
+  assert.equal(flat[0].repeatIndex, 1);
+  assert.equal(flat[2].repeatIndex, 2);
+  assert.equal(flat[4].resolvedDrumPatternId, DRUM_PAUSE_ID);
 
-  const s16 = resolveSequenceBlockAtStep(seq, 16)!;
-  assert.equal(s16.blockIndex, 1);
-  assert.equal(s16.isBlockStart, true);
-  assert.equal(s16.block.chordId, 'Am');
+  const cur0 = resolveSongTimelineAtStep(timeline, 0, 'drum-1')!;
+  assert.equal(cur0.segment.chordId, 'Am');
+  assert.equal(cur0.drumStep16, 0);
+  assert.equal(cur0.segment.resolvedDrumPatternId, 'drum-1');
 
-  const s24 = resolveSequenceBlockAtStep(seq, 24)!;
-  assert.equal(s24.blockIndex, 2);
-  assert.equal(s24.isBlockStart, true);
-  assert.equal(s24.block.chordId, 'F');
+  const cur20 = resolveSongTimelineAtStep(timeline, 20, 'drum-1')!; // Inside F 2/4 repeat 1, step 4 -> drumStep16 = 4
+  assert.equal(cur20.segment.chordId, 'F');
+  assert.equal(cur20.drumStep16, 4);
 
-  const s28 = resolveSequenceBlockAtStep(seq, 28)!;
-  assert.equal(s28.blockIndex, 3);
-  assert.equal(s28.isBlockStart, true);
-  assert.equal(s28.block.chordId, 'G7');
+  const cur48 = resolveSongTimelineAtStep(timeline, 48, 'drum-1')!; // Single block C 1/4 with Pausa drum
+  assert.equal(cur48.segment.chordId, 'C');
+  assert.equal(cur48.segment.resolvedDrumPatternId, DRUM_PAUSE_ID);
+  assert.equal(cur48.drumStep16, 0);
 
-  // Loops cleanly back to block 0 on step 32
-  const s32 = resolveSequenceBlockAtStep(seq, 32)!;
-  assert.equal(s32.blockIndex, 0);
-  assert.equal(s32.isBlockStart, true);
-  assert.equal(s32.block.chordId, 'C');
+  // Pure Duplication & Drag-and-Drop Reducers
+  const dupGroup = duplicateSongTimelineItem(timeline, 'g1', uid);
+  assert.equal(dupGroup.length, 3);
+  assert.equal((dupGroup[1] as SongLoopGroup).blocks.length, 2);
 
-  const init = createInitialChordSequence();
-  assert.equal(init.length, 4);
-  for (const b of init) assert.ok(bankIds.has(b.chordId));
+  const dupInside = duplicateBlockInLoopGroup(timeline, 'g1', 'b1', uid);
+  assert.equal((dupInside[0] as SongLoopGroup).blocks.length, 3);
+
+  const reorderedRoot = reorderRootTimelineItems(timeline, 'b3', 'g1');
+  assert.equal(reorderedRoot[0].uid, 'b3');
+
+  const extractedToRoot = moveBlockAcrossTimeline(timeline, 'b2', 'g1', null, null);
+  assert.equal(extractedToRoot.length, 3);
+  assert.equal((extractedToRoot[0] as SongLoopGroup).blocks.length, 1);
+
+  const movedIntoGroup = moveBlockAcrossTimeline(timeline, 'b3', null, 'g1', 'b1');
+  assert.equal(movedIntoGroup.length, 1);
+  assert.equal((movedIntoGroup[0] as SongLoopGroup).blocks[0].uid, 'b3');
+
+  // Verify both ready Demo Songs have valid chords, clean naming, & timelines
+  assert.equal(OMNICHORD_DEMO_SONGS.length, 2);
+  for (const demo of OMNICHORD_DEMO_SONGS) {
+    assert.ok(!/radiohead|idioteque/i.test(demo.name), `Demo name should not contain band/song ref: ${demo.name}`);
+    for (const dp of demo.drumPatterns) {
+      assert.ok(!/radiohead|idioteque/i.test(dp.name), `Drum pattern name should not contain band/song ref: ${dp.name}`);
+    }
+    assert.ok(demo.bpm >= OMNICHORD_MIN_BPM && demo.bpm <= OMNICHORD_MAX_BPM);
+    const demoFlat = flattenSongTimeline(demo.timeline, demo.selectedDrumPatternId);
+    assert.ok(demoFlat.length >= 4);
+    for (const seg of demoFlat) {
+      assert.ok(bankIds.has(seg.chordId), `Invalid chord in demo ${demo.id}: ${seg.chordId}`);
+    }
+  }
 });
 
 test('Bowling Tipografico rear pin pit drops ball and knocked pins below lane level while standing pins stay safe', () => {

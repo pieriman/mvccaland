@@ -1,3 +1,5 @@
+import { KeyboardOctaveShift, OmnichordDistortionMode } from './omnichordChords';
+
 export type DrumPresetGenreId =
   | 'synthpop_80s'
   | 'bossa_nova'
@@ -42,6 +44,15 @@ export function createStarterCustomRollGrid(): CustomRollGrid {
   };
 }
 
+export function cloneCustomRollGrid(grid: CustomRollGrid): CustomRollGrid {
+  return {
+    kick: grid.kick.slice(0, 16),
+    snare: grid.snare.slice(0, 16),
+    hihat: grid.hihat.slice(0, 16),
+    clap: grid.clap.slice(0, 16),
+  };
+}
+
 export function toggleCustomRollCell(
   grid: CustomRollGrid,
   track: CustomRollTrackId,
@@ -56,28 +67,41 @@ export function toggleCustomRollCell(
   };
 }
 
+// ============================================================================
+// 10 SHARED INSTRUMENTS (6 Classic + 4 Expressive Electronic Timbres)
+// Selectable independently on BOTH Strumplate AND 2-Octave Melodic Keyboard
+// ============================================================================
 export type StrumInstrumentId =
   | 'harp'
   | 'rhodes'
   | 'organ'
   | 'guitar'
   | 'chiptune'
-  | 'vibraphone';
+  | 'vibraphone'
+  | 'ondes_martenot'
+  | 'kid_pad'
+  | 'modular_bass'
+  | 'tape_wobble';
 
 export interface StrumInstrumentMeta {
   id: StrumInstrumentId;
   label: string;
   shortLabel: string;
   desc: string;
+  group: 'classic' | 'electronic';
 }
 
 export const OMNICHORD_STRUM_INSTRUMENTS: readonly StrumInstrumentMeta[] = [
-  { id: 'harp', label: 'Arpa Omnichord', shortLabel: 'Arpa', desc: 'Suono cristallino originale Suzuki' },
-  { id: 'rhodes', label: 'Synth Rhodes', shortLabel: 'Rhodes', desc: 'E-Piano caldo e morbido' },
-  { id: 'organ', label: 'Organo Vintage', shortLabel: 'Organo', desc: 'Ricco di armoniche vintage' },
-  { id: 'guitar', label: 'Chitarra Elettrica', shortLabel: 'Chitarra', desc: 'Attacco pizzicato + corpo elettrico' },
-  { id: 'chiptune', label: '8-Bit / Chiptune', shortLabel: '8-Bit', desc: 'Onda quadra retro anni 80' },
-  { id: 'vibraphone', label: 'Campane / Vibrafono', shortLabel: 'Vibrafono', desc: 'Tintinnio metallico risonante' },
+  { id: 'harp', label: 'Arpa Omnichord', shortLabel: 'Arpa', desc: 'Suono cristallino originale Suzuki', group: 'classic' },
+  { id: 'rhodes', label: 'Synth Rhodes', shortLabel: 'Rhodes', desc: 'E-Piano caldo e morbido', group: 'classic' },
+  { id: 'organ', label: 'Organo Vintage', shortLabel: 'Organo', desc: 'Ricco di armoniche vintage', group: 'classic' },
+  { id: 'guitar', label: 'Chitarra Elettrica', shortLabel: 'Chitarra', desc: 'Attacco pizzicato + corpo elettrico', group: 'classic' },
+  { id: 'chiptune', label: '8-Bit / Chiptune', shortLabel: '8-Bit', desc: 'Onda quadra retro anni 80', group: 'classic' },
+  { id: 'vibraphone', label: 'Campane / Vibrafono', shortLabel: 'Vibrafono', desc: 'Tintinnio metallico risonante', group: 'classic' },
+  { id: 'ondes_martenot', label: 'Ondes Martenot', shortLabel: 'Ondes', desc: 'Onda calda sine/tri con portamento glide e vibrato espressivo', group: 'electronic' },
+  { id: 'kid_pad', label: 'Analog E-Piano / Kid Pad', shortLabel: 'Kid Pad', desc: 'Piano elettrico caldo saturo con modulazione stereo', group: 'electronic' },
+  { id: 'modular_bass', label: 'Modular Bass Synth', shortLabel: 'Modular', desc: 'Onda saw/pulse analogica con filtro risonante incisivo', group: 'electronic' },
+  { id: 'tape_wobble', label: 'Tape Lo-Fi Wobble', shortLabel: 'Tape Lo-Fi', desc: 'Timbro vintage su nastro con instabilità di intonazione', group: 'electronic' },
 ];
 
 export type DrumVoiceName =
@@ -126,9 +150,7 @@ export const DRUM_GENRE_PATTERNS: readonly DrumGenrePattern[] = [
     defaultBpm: 112,
     swing: 0.04,
     steps: {
-      // Traditional surdo heartbeat pattern
       kick: [0.95, 0, 0, 0.52, 0.88, 0, 0, 0.52, 0.95, 0, 0, 0.52, 0.88, 0, 0, 0.5],
-      // Classic 1-bar bossa clave cross-stick rimshot
       rim: [0.85, 0, 0, 0.8, 0, 0, 0.85, 0, 0, 0, 0.78, 0, 0.85, 0, 0, 0],
       shaker: [0.55, 0.28, 0.48, 0.32, 0.58, 0.28, 0.48, 0.3, 0.55, 0.28, 0.48, 0.32, 0.58, 0.28, 0.52, 0.35],
       hihat: [0.3, 0, 0.42, 0, 0.3, 0, 0.42, 0, 0.3, 0, 0.42, 0, 0.3, 0, 0.42, 0],
@@ -188,7 +210,113 @@ export function getStepSwingOffsetSec(step16: number, bpm: number, swing01: numb
 }
 
 // ============================================================================
-// CHORD BLOCK SEQUENCER (4/4 intero, 2/4 metà, 1/4 un quarto)
+// MULTIPLE & DUPLICABLE DRUM PATTERNS (Drum 1, Drum 2, Drum 3... + Pausa)
+// ============================================================================
+export const DRUM_INHERIT_ID = 'inherit';
+export const DRUM_PAUSE_ID = 'pause';
+export const DRUM_PATTERNS_STORAGE_KEY = 'mvcca_omnichord_drum_patterns_v1';
+export const MAX_DRUM_PATTERNS = 12;
+
+export interface DrumPatternSlot {
+  id: string;
+  name: string;
+  genre: DrumGenreId;
+  customGrid: CustomRollGrid;
+}
+
+export function createDefaultDrumPatterns(): DrumPatternSlot[] {
+  return [
+    {
+      id: 'drum-1',
+      name: 'Drum 1',
+      genre: 'synthpop_80s',
+      customGrid: createStarterCustomRollGrid(),
+    },
+    {
+      id: 'drum-2',
+      name: 'Drum 2',
+      genre: 'lofi_hiphop',
+      customGrid: {
+        kick: [true, false, false, false, false, false, false, true, false, false, true, false, false, false, false, false],
+        snare: [false, false, false, false, true, false, false, false, false, false, false, false, true, false, false, false],
+        hihat: [true, false, true, false, true, false, true, false, true, false, true, false, true, false, true, false],
+        clap: [false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, true],
+      },
+    },
+    {
+      id: 'drum-3',
+      name: 'Drum 3',
+      genre: 'custom_roll',
+      customGrid: {
+        kick: [true, false, false, false, true, false, false, false, true, false, false, false, true, false, true, false],
+        snare: [false, false, false, false, false, false, true, false, false, false, false, false, true, false, false, false],
+        hihat: [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true],
+        clap: [false, false, false, false, true, false, false, false, false, false, false, false, true, false, false, false],
+      },
+    },
+  ];
+}
+
+export function duplicateDrumPatternSlot(
+  patterns: readonly DrumPatternSlot[],
+  sourceId: string,
+  uidSuffix: string | number = Date.now()
+): { patterns: DrumPatternSlot[]; created: DrumPatternSlot | null } {
+  if (patterns.length >= MAX_DRUM_PATTERNS) {
+    return { patterns: patterns.slice(), created: null };
+  }
+  const src = patterns.find((p) => p.id === sourceId) ?? patterns[0];
+  if (!src) return { patterns: patterns.slice(), created: null };
+  const nextNumber = patterns.length + 1;
+  const created: DrumPatternSlot = {
+    id: `drum-${uidSuffix}-${nextNumber}`,
+    name: `${src.name.replace(/ \(Copia.*\)$/, '')} (Copia)`,
+    genre: src.genre,
+    customGrid: cloneCustomRollGrid(src.customGrid),
+  };
+  return {
+    patterns: [...patterns, created],
+    created,
+  };
+}
+
+export function loadDrumPatternsFromStorage(): DrumPatternSlot[] {
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return createDefaultDrumPatterns();
+  }
+  try {
+    const raw = window.localStorage.getItem(DRUM_PATTERNS_STORAGE_KEY);
+    if (!raw) return createDefaultDrumPatterns();
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      return createDefaultDrumPatterns();
+    }
+    const valid: DrumPatternSlot[] = parsed
+      .filter((p): p is DrumPatternSlot => Boolean(p && typeof p.id === 'string' && typeof p.name === 'string'))
+      .slice(0, MAX_DRUM_PATTERNS)
+      .map((p) => ({
+        id: p.id,
+        name: p.name.slice(0, 28),
+        genre: p.genre ?? 'synthpop_80s',
+        customGrid: p.customGrid ? cloneCustomRollGrid(p.customGrid) : createStarterCustomRollGrid(),
+      }));
+    return valid.length > 0 ? valid : createDefaultDrumPatterns();
+  } catch {
+    return createDefaultDrumPatterns();
+  }
+}
+
+export function saveDrumPatternsToStorage(patterns: readonly DrumPatternSlot[]): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(DRUM_PATTERNS_STORAGE_KEY, JSON.stringify(patterns));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+// ============================================================================
+// CHORD BLOCK & UNIFIED SONG SEQUENCER (Single Blocks + Loop Groups × N)
 // ============================================================================
 export type ChordStepDuration = '4/4' | '2/4' | '1/4';
 
@@ -222,7 +350,25 @@ export interface ChordSequenceBlock {
   uid: string;
   chordId: string;
   duration: ChordStepDuration;
+  /** 'inherit' = Eredita precedente, 'pause' = Pausa/Silenzio, or DrumPatternSlot.id */
+  drumPatternId?: string;
 }
+
+export interface SongSingleItem extends ChordSequenceBlock {
+  kind: 'block';
+  drumPatternId: string;
+}
+
+export interface SongLoopGroup {
+  kind: 'loop';
+  uid: string;
+  name: string;
+  repeatCount: number;
+  drumPatternId: string; // 'inherit' | 'pause' | DrumPatternSlot.id
+  blocks: SongSingleItem[];
+}
+
+export type SongTimelineItem = SongSingleItem | SongLoopGroup;
 
 export interface SequencePreset {
   id: string;
@@ -294,6 +440,36 @@ export function createInitialChordSequence(): ChordSequenceBlock[] {
   ];
 }
 
+export function createInitialSongTimeline(): SongTimelineItem[] {
+  return [
+    {
+      kind: 'loop',
+      uid: 'loop-init-a',
+      name: 'Loop A',
+      repeatCount: 2,
+      drumPatternId: 'drum-1',
+      blocks: [
+        { kind: 'block', uid: 'blk-init-1', chordId: 'Am', duration: '4/4', drumPatternId: DRUM_INHERIT_ID },
+        { kind: 'block', uid: 'blk-init-2', chordId: 'F', duration: '4/4', drumPatternId: DRUM_INHERIT_ID },
+      ],
+    },
+    {
+      kind: 'block',
+      uid: 'blk-init-bridge',
+      chordId: 'C',
+      duration: '2/4',
+      drumPatternId: DRUM_INHERIT_ID,
+    },
+    {
+      kind: 'block',
+      uid: 'blk-init-turn',
+      chordId: 'E7',
+      duration: '2/4',
+      drumPatternId: 'drum-2',
+    },
+  ];
+}
+
 export function getSequenceTotalSteps(blocks: readonly ChordSequenceBlock[]): number {
   let total = 0;
   for (let i = 0; i < blocks.length; i++) {
@@ -312,10 +488,6 @@ export interface ActiveSequenceCursor {
   totalBeats: number;
 }
 
-/**
- * Resolves which chord block is active at any monotonically increasing 16th-note clock tick.
- * Wraps seamlessly across loops of arbitrary mixed durations (4/4, 2/4, 1/4).
- */
 export function resolveSequenceBlockAtStep(
   blocks: readonly ChordSequenceBlock[],
   globalStep16: number
@@ -344,4 +516,643 @@ export function resolveSequenceBlockAtStep(
     acc += len;
   }
   return null;
+}
+
+export interface FlattenedSongSegment {
+  chordId: string;
+  duration: ChordStepDuration;
+  steps16: number;
+  resolvedDrumPatternId: string; // concrete pattern id OR DRUM_PAUSE_ID
+  rootItemUid: string;
+  blockUid: string;
+  groupUid: string | null;
+  groupName: string | null;
+  repeatIndex: number; // 1-based
+  repeatCount: number; // >= 1
+}
+
+/**
+ * Expands Loop Groups (x repeatCount) + Single Blocks into a deterministic timeline
+ * while resolving 'inherit' Drum Pattern assignments sequentially.
+ */
+export function flattenSongTimeline(
+  timeline: readonly SongTimelineItem[],
+  defaultDrumPatternId: string
+): FlattenedSongSegment[] {
+  const segments: FlattenedSongSegment[] = [];
+  let runningDrumId = defaultDrumPatternId || 'drum-1';
+
+  for (let i = 0; i < timeline.length; i++) {
+    const item = timeline[i];
+    if (item.kind === 'block') {
+      if (item.drumPatternId && item.drumPatternId !== DRUM_INHERIT_ID) {
+        runningDrumId = item.drumPatternId;
+      }
+      segments.push({
+        chordId: item.chordId,
+        duration: item.duration,
+        steps16: CHORD_DURATION_STEPS[item.duration] ?? 16,
+        resolvedDrumPatternId: runningDrumId,
+        rootItemUid: item.uid,
+        blockUid: item.uid,
+        groupUid: null,
+        groupName: null,
+        repeatIndex: 1,
+        repeatCount: 1,
+      });
+    } else {
+      const repeats = Math.max(1, Math.min(16, Math.round(item.repeatCount || 1)));
+      if (item.drumPatternId && item.drumPatternId !== DRUM_INHERIT_ID) {
+        runningDrumId = item.drumPatternId;
+      }
+      const groupBaseDrumId = runningDrumId;
+      for (let r = 0; r < repeats; r++) {
+        let loopRunningDrumId = groupBaseDrumId;
+        for (let b = 0; b < item.blocks.length; b++) {
+          const blk = item.blocks[b];
+          if (blk.drumPatternId && blk.drumPatternId !== DRUM_INHERIT_ID) {
+            loopRunningDrumId = blk.drumPatternId;
+          }
+          segments.push({
+            chordId: blk.chordId,
+            duration: blk.duration,
+            steps16: CHORD_DURATION_STEPS[blk.duration] ?? 16,
+            resolvedDrumPatternId: loopRunningDrumId,
+            rootItemUid: item.uid,
+            blockUid: blk.uid,
+            groupUid: item.uid,
+            groupName: item.name,
+            repeatIndex: r + 1,
+            repeatCount: repeats,
+          });
+          runningDrumId = loopRunningDrumId;
+        }
+      }
+    }
+  }
+  return segments;
+}
+
+export function getSongTimelineTotalSteps(
+  timeline: readonly SongTimelineItem[],
+  defaultDrumPatternId = 'drum-1'
+): number {
+  const segments = flattenSongTimeline(timeline, defaultDrumPatternId);
+  let total = 0;
+  for (let i = 0; i < segments.length; i++) total += segments[i].steps16;
+  return total;
+}
+
+export interface ActiveSongCursor {
+  segmentIndex: number;
+  segment: FlattenedSongSegment;
+  isBlockStart: boolean;
+  stepInBlock: number;
+  blockTotalSteps: number;
+  drumStep16: number; // 0..15 for 4/4, 0..7 for 2/4, 0..3 for 1/4
+  beatInBlock: number;
+  totalBeats: number;
+}
+
+export function resolveSongTimelineAtStep(
+  timeline: readonly SongTimelineItem[],
+  globalStep16: number,
+  defaultDrumPatternId = 'drum-1'
+): ActiveSongCursor | null {
+  const segments = flattenSongTimeline(timeline, defaultDrumPatternId);
+  if (segments.length === 0) return null;
+
+  let total = 0;
+  for (let i = 0; i < segments.length; i++) total += segments[i].steps16;
+  if (total <= 0) return null;
+
+  const wrapped = ((Math.floor(globalStep16) % total) + total) % total;
+  let acc = 0;
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    const len = seg.steps16;
+    if (wrapped < acc + len) {
+      const stepInBlock = wrapped - acc;
+      return {
+        segmentIndex: i,
+        segment: seg,
+        isBlockStart: stepInBlock === 0,
+        stepInBlock,
+        blockTotalSteps: len,
+        drumStep16: stepInBlock % 16,
+        beatInBlock: Math.floor(stepInBlock / 4),
+        totalBeats: len / 4,
+      };
+    }
+    acc += len;
+  }
+  return null;
+}
+
+// Pure Reducers for Duplication, Reordering, & Drag-and-Drop across Loop Groups
+function cloneSingleBlock(blk: SongSingleItem, nextUid: () => string): SongSingleItem {
+  return {
+    kind: 'block',
+    uid: nextUid(),
+    chordId: blk.chordId,
+    duration: blk.duration,
+    drumPatternId: blk.drumPatternId,
+  };
+}
+
+export function duplicateSongTimelineItem(
+  timeline: readonly SongTimelineItem[],
+  itemUid: string,
+  nextUid: () => string
+): SongTimelineItem[] {
+  const idx = timeline.findIndex((it) => it.uid === itemUid);
+  if (idx === -1) return timeline.slice();
+  const src = timeline[idx];
+  const copy: SongTimelineItem =
+    src.kind === 'block'
+      ? cloneSingleBlock(src, nextUid)
+      : {
+          kind: 'loop',
+          uid: nextUid(),
+          name: `${src.name} (Copia)`,
+          repeatCount: src.repeatCount,
+          drumPatternId: src.drumPatternId,
+          blocks: src.blocks.map((b) => cloneSingleBlock(b, nextUid)),
+        };
+  const next = timeline.slice();
+  next.splice(idx + 1, 0, copy);
+  return next;
+}
+
+export function duplicateBlockInLoopGroup(
+  timeline: readonly SongTimelineItem[],
+  groupUid: string,
+  blockUid: string,
+  nextUid: () => string
+): SongTimelineItem[] {
+  return timeline.map((item) => {
+    if (item.kind !== 'loop' || item.uid !== groupUid) return item;
+    const idx = item.blocks.findIndex((b) => b.uid === blockUid);
+    if (idx === -1) return item;
+    const nextBlocks = item.blocks.slice();
+    nextBlocks.splice(idx + 1, 0, cloneSingleBlock(item.blocks[idx], nextUid));
+    return { ...item, blocks: nextBlocks };
+  });
+}
+
+export function moveRootTimelineItemByDelta(
+  timeline: readonly SongTimelineItem[],
+  itemUid: string,
+  delta: -1 | 1
+): SongTimelineItem[] {
+  const idx = timeline.findIndex((it) => it.uid === itemUid);
+  if (idx === -1) return timeline.slice();
+  const targetIdx = idx + delta;
+  if (targetIdx < 0 || targetIdx >= timeline.length) return timeline.slice();
+  const next = timeline.slice();
+  const [removed] = next.splice(idx, 1);
+  next.splice(targetIdx, 0, removed);
+  return next;
+}
+
+export function moveBlockInsideGroupByDelta(
+  timeline: readonly SongTimelineItem[],
+  groupUid: string,
+  blockUid: string,
+  delta: -1 | 1
+): SongTimelineItem[] {
+  return timeline.map((item) => {
+    if (item.kind !== 'loop' || item.uid !== groupUid) return item;
+    const idx = item.blocks.findIndex((b) => b.uid === blockUid);
+    if (idx === -1) return item;
+    const targetIdx = idx + delta;
+    if (targetIdx < 0 || targetIdx >= item.blocks.length) return item;
+    const nextBlocks = item.blocks.slice();
+    const [removed] = nextBlocks.splice(idx, 1);
+    nextBlocks.splice(targetIdx, 0, removed);
+    return { ...item, blocks: nextBlocks };
+  });
+}
+
+export function reorderRootTimelineItems(
+  timeline: readonly SongTimelineItem[],
+  sourceUid: string,
+  targetUid: string
+): SongTimelineItem[] {
+  if (sourceUid === targetUid) return timeline.slice();
+  const fromIdx = timeline.findIndex((it) => it.uid === sourceUid);
+  const toIdx = timeline.findIndex((it) => it.uid === targetUid);
+  if (fromIdx === -1 || toIdx === -1) return timeline.slice();
+  const next = timeline.slice();
+  const [moved] = next.splice(fromIdx, 1);
+  next.splice(toIdx, 0, moved);
+  return next;
+}
+
+/**
+ * Moves a single chord block either:
+ * - inside a loop group (`fromGroupUid === targetGroupUid !== null`)
+ * - between loop groups (`fromGroupUid !== targetGroupUid`, both non-null)
+ * - from root into a loop group (`fromGroupUid === null && targetGroupUid !== null`)
+ * - out of a loop group to root (`fromGroupUid !== null && targetGroupUid === null`)
+ */
+export function moveBlockAcrossTimeline(
+  timeline: readonly SongTimelineItem[],
+  blockUid: string,
+  fromGroupUid: string | null,
+  targetGroupUid: string | null,
+  targetItemOrBlockUid?: string | null
+): SongTimelineItem[] {
+  let extracted: SongSingleItem | null = null;
+  let working: SongTimelineItem[] = [];
+
+  if (fromGroupUid === null) {
+    for (const item of timeline) {
+      if (item.kind === 'block' && item.uid === blockUid) {
+        extracted = item;
+      } else {
+        working.push(item);
+      }
+    }
+  } else {
+    working = timeline.map((item) => {
+      if (item.kind !== 'loop' || item.uid !== fromGroupUid) return item;
+      const found = item.blocks.find((b) => b.uid === blockUid);
+      if (found) extracted = found;
+      return {
+        ...item,
+        blocks: item.blocks.filter((b) => b.uid !== blockUid),
+      };
+    });
+  }
+
+  if (!extracted) return timeline.slice();
+  const blockToInsert: SongSingleItem = extracted;
+
+  if (targetGroupUid === null) {
+    // Insert into root timeline (near targetItemOrBlockUid if provided, else at end)
+    if (targetItemOrBlockUid) {
+      const targetIdx = working.findIndex((it) => it.uid === targetItemOrBlockUid);
+      if (targetIdx !== -1) {
+        const next = working.slice();
+        next.splice(targetIdx, 0, blockToInsert);
+        return next;
+      }
+    }
+    return [...working, blockToInsert];
+  }
+
+  return working.map((item) => {
+    if (item.kind !== 'loop' || item.uid !== targetGroupUid) return item;
+    const nextBlocks = item.blocks.slice();
+    if (targetItemOrBlockUid) {
+      const idx = nextBlocks.findIndex((b) => b.uid === targetItemOrBlockUid);
+      if (idx !== -1) {
+        nextBlocks.splice(idx, 0, blockToInsert);
+        return { ...item, blocks: nextBlocks };
+      }
+    }
+    nextBlocks.push(blockToInsert);
+    return { ...item, blocks: nextBlocks };
+  });
+}
+
+// ============================================================================
+// KEYBOARD FX, THEREMIN PARAMS, STUDIO MIXER & SAVED SONGS / DEMO SONGS
+// ============================================================================
+export interface KeyboardFxSettings {
+  drive: number; // 0..1
+  cutoff: number; // 0..1
+  delay: number; // 0..1
+  reverb: number; // 0..1
+  wobble: number; // 0..1
+  release: number; // 0.08..2.2 seconds
+}
+
+export const DEFAULT_KEYBOARD_FX: KeyboardFxSettings = {
+  drive: 0.14,
+  cutoff: 0.82,
+  delay: 0.24,
+  reverb: 0.34,
+  wobble: 0.12,
+  release: 0.62,
+};
+
+export type ThereminWaveform = 'sine' | 'triangle' | 'ondes';
+
+export const DEFAULT_STRUM_INSTRUMENT: StrumInstrumentId = 'harp';
+export const DEFAULT_KEYBOARD_INSTRUMENT: StrumInstrumentId = 'ondes_martenot';
+export const DEFAULT_KEYBOARD_OCTAVE: KeyboardOctaveShift = 0;
+
+export const DEFAULT_STRUM_FX: {
+  mode: OmnichordDistortionMode;
+  drive: number;
+  tone: number;
+} = {
+  mode: 'clean',
+  drive: 0.45,
+  tone: 0.72,
+};
+
+export const DEFAULT_THEREMIN_SETTINGS: {
+  waveform: ThereminWaveform;
+  vibratoDepth: number;
+  vibratoRate: number;
+  snapToChord: boolean;
+} = {
+  waveform: 'ondes',
+  vibratoDepth: 0.28,
+  vibratoRate: 5.4,
+  snapToChord: false,
+};
+
+export function computeFxGainStaging(
+  mode: OmnichordDistortionMode,
+  drive01: number
+): { preGain: number; outGain: number; chorusMix: number } {
+  const drive = Math.max(0, Math.min(1, Number.isFinite(drive01) ? drive01 : 0));
+  if (mode === 'clean') {
+    return { preGain: 1.0, outGain: 0.88, chorusMix: 0 };
+  }
+  if (mode === 'chorus') {
+    return {
+      preGain: 0.94,
+      outGain: 0.72 / (1 + drive * 0.35),
+      chorusMix: 0.54 + drive * 0.28,
+    };
+  }
+  if (mode === 'overdrive') {
+    return {
+      preGain: 0.88 + drive * 0.42,
+      outGain: 0.42 / (1 + drive * 1.35),
+      chorusMix: 0,
+    };
+  }
+  if (mode === 'fuzz') {
+    return {
+      preGain: 0.84 + drive * 0.44,
+      outGain: 0.23 / (1 + drive * 1.25),
+      chorusMix: 0,
+    };
+  }
+  // bitcrush
+  return {
+    preGain: 0.92 + drive * 0.28,
+    outGain: 0.5 / (1 + drive * 0.85),
+    chorusMix: 0,
+  };
+}
+
+export function computeKeyboardFxGains(drive01: number): {
+  preGain: number;
+  dryGain: number;
+} {
+  const drive = Math.max(0, Math.min(1, Number.isFinite(drive01) ? drive01 : 0));
+  return {
+    preGain: 0.85 + drive * 0.55,
+    dryGain: drive > 0.04 ? 0.36 / (1 + drive * 1.2) : 0.78,
+  };
+}
+
+export interface StudioMixerVolumes {
+  chords: number;
+  strum: number;
+  keyboard: number;
+  theremin: number;
+  drum: number;
+  fx: number;
+  master: number;
+}
+
+export const DEFAULT_MIXER_VOLUMES: StudioMixerVolumes = {
+  chords: 0.68,
+  strum: 0.78,
+  keyboard: 0.54,
+  theremin: 0.7,
+  drum: 0.72,
+  fx: 0.72,
+  master: 0.86,
+};
+
+export interface SavedSongRecord {
+  id: string;
+  name: string;
+  isDemo?: boolean;
+  savedAt: string;
+  bpm: number;
+  fxMode: OmnichordDistortionMode;
+  fxDrive: number;
+  fxTone: number;
+  strumInstrument: StrumInstrumentId;
+  keyboardInstrument: StrumInstrumentId;
+  keyboardOctave: KeyboardOctaveShift;
+  keyboardFx: KeyboardFxSettings;
+  mixer: StudioMixerVolumes;
+  drumPatterns: DrumPatternSlot[];
+  selectedDrumPatternId: string;
+  timeline: SongTimelineItem[];
+}
+
+export const SAVED_SONGS_STORAGE_KEY = 'mvcca_omnichord_saved_songs_v1';
+
+export const OMNICHORD_DEMO_SONGS: readonly SavedSongRecord[] = [
+  {
+    id: 'demo-kid-melancholy',
+    name: 'Kid Melancholy (Synth)',
+    isDemo: true,
+    savedAt: '2026-01-01T00:00:00.000Z',
+    bpm: 86,
+    fxMode: 'chorus',
+    fxDrive: 0.32,
+    fxTone: 0.64,
+    strumInstrument: 'kid_pad',
+    keyboardInstrument: 'ondes_martenot',
+    keyboardOctave: 0,
+    keyboardFx: {
+      drive: 0.22,
+      cutoff: 0.72,
+      delay: 0.38,
+      reverb: 0.56,
+      wobble: 0.26,
+      release: 0.95,
+    },
+    mixer: {
+      chords: 0.66,
+      strum: 0.76,
+      keyboard: 0.56,
+      theremin: 0.7,
+      drum: 0.68,
+      fx: 0.76,
+      master: 0.86,
+    },
+    drumPatterns: [
+      {
+        id: 'drum-1',
+        name: 'Drum 1 · Lo-Fi Pulse',
+        genre: 'lofi_hiphop',
+        customGrid: createStarterCustomRollGrid(),
+      },
+      {
+        id: 'drum-2',
+        name: 'Drum 2 · Electro Roll',
+        genre: 'custom_roll',
+        customGrid: {
+          kick: [true, false, false, true, false, false, true, false, true, false, false, false, false, true, false, false],
+          snare: [false, false, false, false, true, false, false, false, false, false, false, true, true, false, false, false],
+          hihat: [true, false, true, true, true, false, true, false, true, true, true, false, true, false, true, true],
+          clap: [false, false, false, false, false, false, false, false, false, false, false, false, true, false, false, false],
+        },
+      },
+      {
+        id: 'drum-3',
+        name: 'Drum 3 · Soft Bossa',
+        genre: 'bossa_nova',
+        customGrid: createEmptyCustomRollGrid(),
+      },
+    ],
+    selectedDrumPatternId: 'drum-1',
+    timeline: [
+      {
+        kind: 'loop',
+        uid: 'demo1-loop-a',
+        name: 'Loop A · Strofa',
+        repeatCount: 2,
+        drumPatternId: 'drum-1',
+        blocks: [
+          { kind: 'block', uid: 'demo1-b1', chordId: 'Am', duration: '4/4', drumPatternId: DRUM_INHERIT_ID },
+          { kind: 'block', uid: 'demo1-b2', chordId: 'F', duration: '4/4', drumPatternId: DRUM_INHERIT_ID },
+        ],
+      },
+      {
+        kind: 'block',
+        uid: 'demo1-bridge-1',
+        chordId: 'C',
+        duration: '2/4',
+        drumPatternId: DRUM_PAUSE_ID,
+      },
+      {
+        kind: 'block',
+        uid: 'demo1-bridge-2',
+        chordId: 'E7',
+        duration: '2/4',
+        drumPatternId: 'drum-2',
+      },
+      {
+        kind: 'loop',
+        uid: 'demo1-loop-b',
+        name: 'Loop B · Climax',
+        repeatCount: 2,
+        drumPatternId: 'drum-2',
+        blocks: [
+          { kind: 'block', uid: 'demo1-b3', chordId: 'Dm', duration: '4/4', drumPatternId: DRUM_INHERIT_ID },
+          { kind: 'block', uid: 'demo1-b4', chordId: 'E7', duration: '4/4', drumPatternId: DRUM_INHERIT_ID },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'demo-neon-valdichiana',
+    name: 'Neon Valdichiana Groove',
+    isDemo: true,
+    savedAt: '2026-01-01T00:00:00.000Z',
+    bpm: 118,
+    fxMode: 'overdrive',
+    fxDrive: 0.28,
+    fxTone: 0.78,
+    strumInstrument: 'vibraphone',
+    keyboardInstrument: 'modular_bass',
+    keyboardOctave: -1,
+    keyboardFx: {
+      drive: 0.34,
+      cutoff: 0.76,
+      delay: 0.26,
+      reverb: 0.28,
+      wobble: 0.08,
+      release: 0.42,
+    },
+    mixer: {
+      chords: 0.66,
+      strum: 0.8,
+      keyboard: 0.54,
+      theremin: 0.7,
+      drum: 0.74,
+      fx: 0.72,
+      master: 0.86,
+    },
+    drumPatterns: [
+      {
+        id: 'drum-1',
+        name: 'Drum 1 · 80s Pop',
+        genre: 'synthpop_80s',
+        customGrid: createStarterCustomRollGrid(),
+      },
+      {
+        id: 'drum-2',
+        name: 'Drum 2 · Electro Drive',
+        genre: 'electro_techno',
+        customGrid: createStarterCustomRollGrid(),
+      },
+      {
+        id: 'drum-3',
+        name: 'Drum 3 · Bossa',
+        genre: 'bossa_nova',
+        customGrid: createStarterCustomRollGrid(),
+      },
+    ],
+    selectedDrumPatternId: 'drum-1',
+    timeline: [
+      {
+        kind: 'loop',
+        uid: 'demo2-loop-a',
+        name: 'Loop A · Groove',
+        repeatCount: 2,
+        drumPatternId: 'drum-1',
+        blocks: [
+          { kind: 'block', uid: 'demo2-b1', chordId: 'C', duration: '4/4', drumPatternId: DRUM_INHERIT_ID },
+          { kind: 'block', uid: 'demo2-b2', chordId: 'G', duration: '4/4', drumPatternId: DRUM_INHERIT_ID },
+          { kind: 'block', uid: 'demo2-b3', chordId: 'Am', duration: '2/4', drumPatternId: DRUM_INHERIT_ID },
+          { kind: 'block', uid: 'demo2-b4', chordId: 'F', duration: '2/4', drumPatternId: DRUM_INHERIT_ID },
+        ],
+      },
+      {
+        kind: 'block',
+        uid: 'demo2-break',
+        chordId: 'Dm',
+        duration: '2/4',
+        drumPatternId: DRUM_PAUSE_ID,
+      },
+      {
+        kind: 'block',
+        uid: 'demo2-turn',
+        chordId: 'G7',
+        duration: '2/4',
+        drumPatternId: 'drum-2',
+      },
+    ],
+  },
+];
+
+export function loadSavedSongsFromStorage(): SavedSongRecord[] {
+  if (typeof window === 'undefined' || !window.localStorage) return [];
+  try {
+    const raw = window.localStorage.getItem(SAVED_SONGS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (s): s is SavedSongRecord =>
+        Boolean(s && typeof s.id === 'string' && typeof s.name === 'string' && Array.isArray(s.timeline))
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function saveSongsToStorage(songs: readonly SavedSongRecord[]): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(SAVED_SONGS_STORAGE_KEY, JSON.stringify(songs));
+  } catch {
+    // ignore storage quota errors
+  }
 }
