@@ -148,7 +148,7 @@ function parseRatio(raw: unknown): number {
 
 /**
  * Parses the custom CORS-enabled endpoint:
- * https://mvcca.altervista.org/wp-json/mvcca/v1/museum-data
+ * https://mvcca.it/wp-json/mvcca/v1/museum-data
  * Expected shape: { categories: [...], posts: [...] }
  */
 export function parseMvccaMuseumData(raw: unknown): MuseumExhibitionData {
