@@ -315,7 +315,7 @@ export function parseMvccaMuseumData(raw: unknown): MuseumExhibitionData {
       tags,
       authors,
       acfEntries,
-      link: typeof p.link === 'string' && p.link ? p.link : 'https://mvcca.altervista.org/museo-3/',
+      link: typeof p.link === 'string' && p.link ? p.link : 'https://mvcca.it/museo-3/',
       date: typeof p.date === 'string' ? p.date.slice(0, 10) : '2025-26',
       accentHex: ACCENT_PALETTE[idx % ACCENT_PALETTE.length],
     });
@@ -486,7 +486,7 @@ export function parseWpMuseumData(
         tags,
         authors: extractAuthors(p, embedded),
         acfEntries: extractAcfEntries(p.acf),
-        link: typeof p.link === 'string' ? p.link : 'https://mvcca.altervista.org/museo-3/',
+        link: typeof p.link === 'string' ? p.link : 'https://mvcca.it/museo-3/',
         date: typeof p.date === 'string' ? p.date.slice(0, 10) : '2025-26',
         accentHex: ACCENT_PALETTE[idx % ACCENT_PALETTE.length],
       });
@@ -524,7 +524,7 @@ export async function fetchMuseumExhibition(): Promise<MuseumExhibitionData> {
   const timeout = window.setTimeout(() => controller.abort(), 7000);
   try {
     const res = await fetch(
-      `https://mvcca.altervista.org/wp-json/mvcca/v1/museum-data?t=${Date.now()}`,
+      `https://mvcca.it/wp-json/mvcca/v1/museum-data?t=${Date.now()}`,
       {
         signal: controller.signal,
         headers: { Accept: 'application/json' },
