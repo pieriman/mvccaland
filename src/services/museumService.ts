@@ -1,3 +1,5 @@
+import { MVCCA_BASE_URL } from './configService';
+
 export interface MuseumCategory {
   id: number;
   name: string;
@@ -148,7 +150,7 @@ function parseRatio(raw: unknown): number {
 
 /**
  * Parses the custom CORS-enabled endpoint:
- * https://mvcca.it/wp-json/mvcca/v1/museum-data
+ * https://www.mvcca.it/wp-json/mvcca/v1/museum-data
  * Expected shape: { categories: [...], posts: [...] }
  */
 export function parseMvccaMuseumData(raw: unknown): MuseumExhibitionData {
@@ -315,7 +317,7 @@ export function parseMvccaMuseumData(raw: unknown): MuseumExhibitionData {
       tags,
       authors,
       acfEntries,
-      link: typeof p.link === 'string' && p.link ? p.link : 'https://mvcca.it/museo-3/',
+      link: typeof p.link === 'string' && p.link ? p.link : `${MVCCA_BASE_URL}/museo-3/`,
       date: typeof p.date === 'string' ? p.date.slice(0, 10) : '2025-26',
       accentHex: ACCENT_PALETTE[idx % ACCENT_PALETTE.length],
     });
@@ -486,7 +488,7 @@ export function parseWpMuseumData(
         tags,
         authors: extractAuthors(p, embedded),
         acfEntries: extractAcfEntries(p.acf),
-        link: typeof p.link === 'string' ? p.link : 'https://mvcca.it/museo-3/',
+        link: typeof p.link === 'string' ? p.link : `${MVCCA_BASE_URL}/museo-3/`,
         date: typeof p.date === 'string' ? p.date.slice(0, 10) : '2025-26',
         accentHex: ACCENT_PALETTE[idx % ACCENT_PALETTE.length],
       });
@@ -524,7 +526,7 @@ export async function fetchMuseumExhibition(): Promise<MuseumExhibitionData> {
   const timeout = window.setTimeout(() => controller.abort(), 7000);
   try {
     const res = await fetch(
-      `https://mvcca.it/wp-json/mvcca/v1/museum-data?t=${Date.now()}`,
+      `${MVCCA_BASE_URL}/wp-json/mvcca/v1/museum-data?t=${Date.now()}`,
       {
         signal: controller.signal,
         headers: { Accept: 'application/json' },
