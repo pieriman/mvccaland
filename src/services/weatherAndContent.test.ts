@@ -79,9 +79,9 @@ test('parseSafePostContent preserves paragraphs, Heyzine iframes, galleries, vid
     <script>window.evil = true;</script>
     <iframe src="https://heyzine.com/flip-book/3a0ab58731.html" height="480" title="Flipbook"></iframe>
     <iframe src="javascript:alert(1)" title="Bad"></iframe>
-    <img src="https://mvcca.altervista.org/a.jpg" alt="Foto A" />
-    <img src="https://mvcca.altervista.org/b.jpg" alt="Foto B" />
-    <video src="https://mvcca.altervista.org/demo.mp4" poster="https://mvcca.altervista.org/p.jpg"></video>
+    <img src="https://www.mvcca.it/a.jpg" alt="Foto A" />
+    <img src="https://www.mvcca.it/b.jpg" alt="Foto B" />
+    <video src="https://www.mvcca.it/demo.mp4" poster="https://www.mvcca.it/p.jpg"></video>
   `;
 
   const blocks = parseSafePostContent(html);
@@ -106,8 +106,8 @@ test('parseMvccaMuseumData preserves full contentHtml and structured ACF entries
       {
         id: 564,
         title: 'Time for a cocktail',
-        img3d: 'https://mvcca.altervista.org/3d.jpg',
-        imgFull: 'https://mvcca.altervista.org/full.jpg',
+        img3d: 'https://www.mvcca.it/3d.jpg',
+        imgFull: 'https://www.mvcca.it/full.jpg',
         categories: ['Infografica cocktail'],
         authors: ['Classe 4G'],
         content: '<p>Sfoglia il libro:</p><iframe src="https://heyzine.com/flip-book/3a0ab58731.html"></iframe>',

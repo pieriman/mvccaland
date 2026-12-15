@@ -51,7 +51,7 @@ export function validateSafeUrl(rawUrl: string | undefined, requireHttps = false
   // Normalize protocol-relative URLs to https:
   const normalized = trimmed.startsWith('//') ? `https:${trimmed}` : trimmed;
   try {
-    const parsed = new URL(normalized, 'https://mvcca.altervista.org');
+    const parsed = new URL(normalized, 'https://www.mvcca.it');
     if (requireHttps) {
       return parsed.protocol === 'https:' ? parsed.toString() : null;
     }

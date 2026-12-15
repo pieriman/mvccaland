@@ -296,6 +296,7 @@ export default function App() {
   const [started, setStarted] = useState(startDirectOnRoad);
   const [viewMode, setViewMode] = useState<'island' | 'museum'>('island');
   const [config, setConfig] = useState<MvccaConfig>(DEFAULT_CONFIG);
+  const [logoImgFailed, setLogoImgFailed] = useState(false);
   const [themeStyle, setThemeStyle] = useState<ThemeStyle>(urlTheme ?? 'rally');
   const userToggledThemeRef = useRef(Boolean(urlTheme));
 
@@ -516,6 +517,11 @@ export default function App() {
   useEffect(() => {
     engineRef.current?.applyThemeStyle(themeStyle);
   }, [themeStyle]);
+
+  useEffect(() => {
+    setLogoImgFailed(false);
+    engineRef.current?.setLogoUrl(config.logoUrl);
+  }, [config.logoUrl]);
 
   useEffect(() => {
     engineRef.current?.setRewardPerks({
@@ -1222,13 +1228,13 @@ export default function App() {
   const handleEnterTopFloor = (e?: React.MouseEvent<HTMLElement>) => {
     if (e?.currentTarget instanceof HTMLElement) e.currentTarget.blur();
     if (themeStyle === 'riso') {
-      navigateTopWindow('https://mvcca.altervista.org/museo-3/');
+      navigateTopWindow('https://www.mvcca.it/museo-3/');
       return;
     }
     if (config.museumRallyUrl && config.museumRallyUrl.length > 0) {
       const targetUrl = /^https?:\/\//i.test(config.museumRallyUrl)
         ? config.museumRallyUrl
-        : `https://mvcca.altervista.org/${config.museumRallyUrl.replace(/^\/+/, '')}`;
+        : `https://www.mvcca.it/${config.museumRallyUrl.replace(/^\/+/, '')}`;
       navigateTopWindow(targetUrl);
       return;
     }
@@ -1484,15 +1490,24 @@ export default function App() {
           >
             <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
               <div className="flex items-center gap-3">
-                <div
-                  className={`px-2.5 py-1 text-lg font-extrabold tracking-tight ${
-                    isRiso
-                      ? 'bg-[#181818] text-[#FAF7F0]'
-                      : 'bg-[#E85D4A] text-white rounded-xl'
-                  }`}
-                >
-                  MVCCA
-                </div>
+                {config.logoUrl && !logoImgFailed ? (
+                  <img
+                    src={config.logoUrl}
+                    alt="MVCCA"
+                    onError={() => setLogoImgFailed(true)}
+                    className="h-9 w-auto max-w-[140px] object-contain"
+                  />
+                ) : (
+                  <div
+                    className={`px-2.5 py-1 text-lg font-extrabold tracking-tight ${
+                      isRiso
+                        ? 'bg-[#181818] text-[#FAF7F0]'
+                        : 'bg-[#E85D4A] text-white rounded-xl'
+                    }`}
+                  >
+                    MVCCA
+                  </div>
+                )}
                 <span
                   className={`text-xs font-extrabold uppercase tracking-wider ${
                     isRiso ? 'text-[#FF48B0]' : 'text-[#E85D4A]'
@@ -1583,7 +1598,7 @@ export default function App() {
 
             <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
               <a
-                href="https://mvcca.altervista.org/"
+                href="https://www.mvcca.it/"
                 target="_top"
                 className="riso-btn px-3.5 py-2 text-xs font-bold whitespace-nowrap"
               >
@@ -1613,7 +1628,7 @@ export default function App() {
                   className="flex flex-wrap items-center gap-2 pointer-events-auto"
                 >
                   <a
-                    href="https://mvcca.altervista.org/"
+                    href="https://www.mvcca.it/"
                     target="_top"
                     className="riso-btn px-3 py-1.5 text-xs font-extrabold whitespace-nowrap shrink-0"
                   >
@@ -2498,7 +2513,7 @@ export default function App() {
                 <div className="flex items-center justify-between gap-1 pointer-events-auto overflow-x-auto no-scrollbar">
                   <div className="flex items-center gap-1 shrink-0">
                     <a
-                      href="https://mvcca.altervista.org/"
+                      href="https://www.mvcca.it/"
                       target="_top"
                       aria-label="Torna al Sito"
                       className="riso-btn px-2 py-1 text-[10px] font-extrabold whitespace-nowrap shrink-0"
@@ -3288,7 +3303,7 @@ export default function App() {
                 style={{ top: 'max(6px, env(safe-area-inset-top))' }}
               >
                 <a
-                  href="https://mvcca.altervista.org/"
+                  href="https://www.mvcca.it/"
                   target="_top"
                   className="riso-btn px-2 py-0.5 text-[10px] font-extrabold whitespace-nowrap shrink-0"
                 >

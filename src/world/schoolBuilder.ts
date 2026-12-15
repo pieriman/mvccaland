@@ -22,6 +22,41 @@ export interface SchoolBuildResult {
   neonBannerMesh: THREE.Mesh;
   weatherStation: WeatherStationRig;
   applyTheme: (theme: ThemeStyle) => void;
+  setLogoUrl: (logoUrl?: string | null) => void;
+}
+
+function createFallbackMvccaLogoTexture(maxAnisotropy = 4): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, 512, 256);
+
+  // Subtle off-register Risograph pink & blue frame accents
+  ctx.strokeStyle = '#FF48B0';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(14, 14, 480, 224);
+
+  ctx.strokeStyle = '#0078BF';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(18, 18, 480, 224);
+
+  ctx.fillStyle = '#181818';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '900 104px Manrope, system-ui, -apple-system, sans-serif';
+  ctx.fillText('MVCCA', 256, 114);
+
+  ctx.fillStyle = '#0078BF';
+  ctx.font = '800 22px Manrope, system-ui, -apple-system, sans-serif';
+  ctx.fillText('IIS VALDICHIANA · CHIUSI', 256, 186);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  return tex;
 }
 
 /**
@@ -35,7 +70,8 @@ export interface SchoolBuildResult {
  */
 export function buildSchoolComplex(
   renderer: THREE.WebGLRenderer,
-  isSoftwareGl: boolean
+  isSoftwareGl: boolean,
+  initialLogoUrl?: string
 ): SchoolBuildResult {
   const group = new THREE.Group();
   const colliders: CANNON.Body[] = [];
@@ -44,9 +80,7 @@ export function buildSchoolComplex(
   const facadeTex3Story = createSchoolFacadeTexture(3, 8, maxAniso);
   const facadeTexSide = createSchoolFacadeTexture(3, 4, maxAniso);
   const facadeTexTower = createSchoolFacadeTexture(4, 3, maxAniso);
-  const externalLogoTex = new THREE.TextureLoader().load('/assets/aistudio/logo-v2_0104d3a5.png');
-  externalLogoTex.colorSpace = THREE.SRGBColorSpace;
-  externalLogoTex.anisotropy = maxAniso;
+  const fallbackLogoTex = createFallbackMvccaLogoTexture(maxAniso);
   const densityBarTex = createRisoColorDensityBarTexture(maxAniso);
 
   const wallMatLong = new THREE.MeshStandardMaterial({
@@ -215,7 +249,7 @@ export function buildSchoolComplex(
 
   const logoFaceMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    map: externalLogoTex,
+    map: fallbackLogoTex,
     transparent: true,
     alphaTest: 0.04,
     roughness: 0.65,
@@ -226,6 +260,62 @@ export function buildSchoolComplex(
   logoPlane.rotation.y = -Math.PI / 2;
   logoPlane.position.set(baseX - wingLen / 2 - 0.23, baseY + 4.8, baseZ - 2);
   group.add(logoPlane);
+
+  let appliedLogoUrl = '';
+  let requestedLogoUrl = '';
+  let loadedExternalTex: THREE.Texture | null = null;
+  const logoLoader = new THREE.TextureLoader();
+  logoLoader.setCrossOrigin('anonymous');
+
+  const setLogoUrl = (rawUrl?: string | null) => {
+    const nextUrl = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+    if (nextUrl === requestedLogoUrl && (nextUrl === appliedLogoUrl || !nextUrl)) {
+      return;
+    }
+    requestedLogoUrl = nextUrl;
+
+    if (!nextUrl) {
+      appliedLogoUrl = '';
+      if (loadedExternalTex) {
+        loadedExternalTex.dispose();
+        loadedExternalTex = null;
+      }
+      logoFaceMat.map = fallbackLogoTex;
+      logoFaceMat.needsUpdate = true;
+      return;
+    }
+
+    logoLoader.load(
+      nextUrl,
+      (tex) => {
+        if (requestedLogoUrl !== nextUrl) {
+          tex.dispose();
+          return;
+        }
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = maxAniso;
+        if (loadedExternalTex && loadedExternalTex !== tex) {
+          loadedExternalTex.dispose();
+        }
+        loadedExternalTex = tex;
+        appliedLogoUrl = nextUrl;
+        logoFaceMat.map = tex;
+        logoFaceMat.needsUpdate = true;
+      },
+      undefined,
+      () => {
+        if (requestedLogoUrl === nextUrl) {
+          appliedLogoUrl = '';
+          logoFaceMat.map = fallbackLogoTex;
+          logoFaceMat.needsUpdate = true;
+        }
+      }
+    );
+  };
+
+  if (initialLogoUrl) {
+    setLogoUrl(initialLogoUrl);
+  }
 
   // Adjacent Paved Parking Lot on the left (-30, 11.5, -46)
   const lotW = 24;
@@ -384,5 +474,6 @@ export function buildSchoolComplex(
     neonBannerMesh: pinkBand,
     weatherStation: { windsockPivot, windsockSegments, anemometerSpinner },
     applyTheme,
+    setLogoUrl,
   };
 }

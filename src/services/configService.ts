@@ -12,6 +12,8 @@ import {
   VehicleId,
 } from '../types/config';
 
+export const MVCCA_BASE_URL = 'https://www.mvcca.it';
+
 export const RISO_PALETTE = {
   paper: '#FAF7F0',
   ink: '#181818',
@@ -308,7 +310,7 @@ export const DEFAULT_CONFIG: MvccaConfig = {
   trailsEnabled: true,
   timeMode: 'auto',
   defaultTheme: 'riso',
-  museumInkUrl: 'https://mvcca.altervista.org/museo/',
+  museumInkUrl: `${MVCCA_BASE_URL}/museo/`,
   museumRallyUrl: '',
   startCoins: 50,
   rewardsList: DEFAULT_REWARDS_LIST,
@@ -376,7 +378,7 @@ export const DEFAULT_CONFIG: MvccaConfig = {
     'LUNA PARK CHIUSI · VIETATO INVIARE PDF SENZA MARGINI',
     'IIS VALDICHIANA · LABORATORIO ALL ULTIMO PIANO',
   ],
-  logoUrl: 'https://mvcca.altervista.org/wp-content/uploads/2025/logo-mvcca.png',
+  logoUrl: '',
 };
 
 // Monthly average sunrise/sunset minutes from midnight (Chiusi, Siena, 43°N local Italy CET/CEST)
@@ -438,6 +440,8 @@ export function parseMvccaConfig(raw: Record<string, unknown>): MvccaConfig {
   const ghigliottinaRaw = raw.ghigliottina_rounds ?? raw.ghigliottinaRounds;
   const ruotaRaw = raw.ruota_phrases ?? raw.ruotaPhrases;
 
+  const logoRaw = raw.logo_url ?? raw.logoUrl;
+
   return {
     gamesEnabled: {
       ...DEFAULT_CONFIG.gamesEnabled,
@@ -469,8 +473,8 @@ export function parseMvccaConfig(raw: Record<string, unknown>): MvccaConfig {
         ? (raw.signs as string[])
         : DEFAULT_CONFIG.signs,
     logoUrl:
-      typeof raw.logoUrl === 'string' && raw.logoUrl.length > 0
-        ? raw.logoUrl
+      typeof logoRaw === 'string' && logoRaw.trim().length > 0
+        ? logoRaw.trim()
         : DEFAULT_CONFIG.logoUrl,
   };
 }
@@ -479,7 +483,7 @@ export async function fetchMvccaConfig(): Promise<MvccaConfig> {
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), 3200);
   try {
-    const res = await fetch(`https://mvcca.altervista.org/wp-json/mvcca/v1/config?t=${Date.now()}`, {
+    const res = await fetch(`${MVCCA_BASE_URL}/wp-json/mvcca/v1/config?t=${Date.now()}`, {
       signal: controller.signal,
       headers: { Accept: 'application/json' },
     });

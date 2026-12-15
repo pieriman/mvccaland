@@ -1,13 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseMvccaConfig } from './configService';
+import { MVCCA_BASE_URL, parseMvccaConfig } from './configService';
 import { parseMvccaMuseumData, parseWpMuseumData } from './museumService';
 
-test('parseMvccaConfig extracts theme, urls, start_coins, rewards_list, ghigliottina_rounds, and ruota_phrases', () => {
+test('MVCCA_BASE_URL uses canonical non-redirecting https://www.mvcca.it origin', () => {
+  assert.equal(MVCCA_BASE_URL, 'https://www.mvcca.it');
+});
+
+test('parseMvccaConfig extracts theme, urls, logo_url, start_coins, rewards_list, ghigliottina_rounds, and ruota_phrases', () => {
   const cfg = parseMvccaConfig({
     default_theme: 'rally',
-    museum_ink_url: 'https://mvcca.altervista.org/museo-ink/',
+    museum_ink_url: 'https://www.mvcca.it/museo-ink/',
     museum_rally_url: '',
+    logo_url: 'https://www.mvcca.it/wp-content/uploads/2026/mvcca-logo.png',
     start_coins: 75,
     rewards_list: [
       'turbo1 | Turbo Extra | 30 | boost',
@@ -21,8 +26,9 @@ test('parseMvccaConfig extracts theme, urls, start_coins, rewards_list, ghigliot
     timeMode: 'sunset',
   });
   assert.equal(cfg.defaultTheme, 'rally');
-  assert.equal(cfg.museumInkUrl, 'https://mvcca.altervista.org/museo-ink/');
+  assert.equal(cfg.museumInkUrl, 'https://www.mvcca.it/museo-ink/');
   assert.equal(cfg.museumRallyUrl, '');
+  assert.equal(cfg.logoUrl, 'https://www.mvcca.it/wp-content/uploads/2026/mvcca-logo.png');
   assert.equal(cfg.startCoins, 75);
   assert.equal(cfg.rewardsList.length, 2);
   assert.equal(cfg.rewardsList[0].type, 'boost');
@@ -38,7 +44,8 @@ test('parseMvccaConfig extracts theme, urls, start_coins, rewards_list, ghigliot
   assert.equal(fallback.defaultTheme, 'riso');
   assert.equal(fallback.startCoins, 50);
   assert.equal(fallback.rewardsList.length, 5);
-  assert.equal(fallback.museumInkUrl, 'https://mvcca.altervista.org/museo/');
+  assert.equal(fallback.museumInkUrl, 'https://www.mvcca.it/museo/');
+  assert.equal(fallback.logoUrl, '');
 });
 
 test('parseWpMuseumData extracts categories, featured images, autori-opera, tags, and acf', () => {
@@ -50,14 +57,14 @@ test('parseWpMuseumData extracts categories, featured images, autori-opera, tags
     {
       id: 42,
       date: '2026-04-01T10:00:00',
-      link: 'https://mvcca.altervista.org/opera-42/',
+      link: 'https://www.mvcca.it/opera-42/',
       title: { rendered: 'Esperimento &amp; Inchiostro' },
       excerpt: { rendered: '<p>Descrizione breve dell&rsquo;opera</p>' },
       content: { rendered: '<p>Testo completo</p>' },
       categories: [10],
       acf: { tecnica: 'Risograph 2 colori', formato: 'A3' },
       _embedded: {
-        'wp:featuredmedia': [{ source_url: 'https://mvcca.altervista.org/img.jpg' }],
+        'wp:featuredmedia': [{ source_url: 'https://www.mvcca.it/img.jpg' }],
         'wp:term': [
           [{ id: 10, taxonomy: 'category', name: 'POSTER', slug: 'poster' }],
           [{ id: 99, taxonomy: 'post_tag', name: 'Rosa' }],
@@ -76,7 +83,7 @@ test('parseWpMuseumData extracts categories, featured images, autori-opera, tags
   const art = data.artworks[0];
   assert.equal(art.title, 'Esperimento & Inchiostro');
   assert.equal(art.excerpt, "Descrizione breve dell'opera");
-  assert.equal(art.featuredImageUrl, 'https://mvcca.altervista.org/img.jpg');
+  assert.equal(art.featuredImageUrl, 'https://www.mvcca.it/img.jpg');
   assert.deepEqual(art.authors, ['Quinta 25-26']);
   assert.deepEqual(art.tags, ['Rosa']);
   assert.deepEqual(art.acfEntries, [
@@ -92,8 +99,8 @@ test('parseMvccaMuseumData parses img3d, imgFull, ratio, categories, authors, an
       {
         id: 99,
         title: 'Manifesto &rsquo;80',
-        img3d: 'https://mvcca.altervista.org/wp-content/uploads/cors-3d.jpg',
-        imgFull: 'https://mvcca.altervista.org/wp-content/uploads/full.jpg',
+        img3d: 'https://www.mvcca.it/wp-content/uploads/cors-3d.jpg',
+        imgFull: 'https://www.mvcca.it/wp-content/uploads/full.jpg',
         ratio: 0.71,
         categories: ['POSTER'],
         authors: ['Quarta 25-26'],
@@ -106,8 +113,8 @@ test('parseMvccaMuseumData parses img3d, imgFull, ratio, categories, authors, an
   assert.equal(data.source, 'wordpress');
   assert.equal(data.artworks.length, 1);
   assert.equal(data.artworks[0].title, "Manifesto '80");
-  assert.equal(data.artworks[0].img3d, 'https://mvcca.altervista.org/wp-content/uploads/cors-3d.jpg');
-  assert.equal(data.artworks[0].imgFull, 'https://mvcca.altervista.org/wp-content/uploads/full.jpg');
+  assert.equal(data.artworks[0].img3d, 'https://www.mvcca.it/wp-content/uploads/cors-3d.jpg');
+  assert.equal(data.artworks[0].imgFull, 'https://www.mvcca.it/wp-content/uploads/full.jpg');
   assert.equal(data.artworks[0].ratio, 0.71);
   assert.deepEqual(data.artworks[0].authors, ['Quarta 25-26']);
   assert.deepEqual(data.artworks[0].categoryNames, ['POSTER']);

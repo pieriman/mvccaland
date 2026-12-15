@@ -538,7 +538,7 @@ export class MvccaWorldEngine {
       this.bodyToTree.set(tr.collider, tr);
     });
 
-    this.school = buildSchoolComplex(this.renderer, this.isSoftwareGl);
+    this.school = buildSchoolComplex(this.renderer, this.isSoftwareGl, this.config.logoUrl);
     this.scene.add(this.school.group);
     this.school.colliders.forEach((b) => {
       b.material = this.groundPhysMat;
@@ -1111,6 +1111,11 @@ export class MvccaWorldEngine {
     this.turboCooldownTimer = 4.2;
     audioSynth.playTurboWhoosh();
     return true;
+  }
+
+  public setLogoUrl(logoUrl: string): void {
+    this.config.logoUrl = logoUrl;
+    this.school.setLogoUrl(logoUrl);
   }
 
   public applyThemeStyle(theme: ThemeStyle): void {
