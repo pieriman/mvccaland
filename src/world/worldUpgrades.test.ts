@@ -69,18 +69,18 @@ test('anti-bounce wheel downforce scales with speed and clamps non-ramp vertical
   assert.equal(clampVerticalVelocitySpike(8.4, true), 8.4);
 });
 
-test('streetlamp hits cycle across 6 vivid saturated unique colors', () => {
-  assert.equal(STREET_LAMP_COLORS.length, 6);
-  assert.equal(new Set(STREET_LAMP_COLORS).size, 6);
+test('streetlamp hits cycle across 5 vivid saturated unique colors (rosso, fucsia, arancio, verde, azzurro)', () => {
+  assert.equal(STREET_LAMP_COLORS.length, 5);
+  assert.equal(new Set(STREET_LAMP_COLORS).size, 5);
 
   let color = nextStreetLampColor(0xffffff, false);
   assert.equal(color, STREET_LAMP_COLORS[0]);
   const seen: number[] = [color];
-  for (let i = 1; i < 6; i++) {
+  for (let i = 1; i < 5; i++) {
     color = nextStreetLampColor(color, true);
     seen.push(color);
   }
-  assert.equal(new Set(seen).size, 6);
+  assert.equal(new Set(seen).size, 5);
   // Cycles back cleanly to first color
   assert.equal(nextStreetLampColor(color, true), STREET_LAMP_COLORS[0]);
 });

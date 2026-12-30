@@ -70,6 +70,18 @@ import { normalizeShirtColor } from '../utils/shirtPalette';
 import { buildWildlifeSystem, WildlifeSystem } from './wildlifeBuilder';
 import { buildVehicleVisual, VehicleVisualRig } from './vehicleBuilder';
 import { buildMvccaHelicopter, HelicopterRig } from './helicopterBuilder';
+import {
+  BackdoorPortalMarkers,
+  buildBackdoorPortalMarkers,
+} from './backdoorPortalMarkers';
+import {
+  BackdoorGarageBuildResult,
+  buildBackdoorGarage,
+} from './backdoorGarageBuilder';
+import {
+  PianoAmphitheaterResult,
+  buildPianoAmphitheater,
+} from './pianoAmphitheaterBuilder';
 import { audioSynth } from './audioSynth';
 import { ChiusiWeather, classifySeaState } from '../services/weatherService';
 import {
@@ -111,6 +123,7 @@ import {
 export interface EngineCallbacks {
   onHudUpdate: (snap: WorldHudSnapshot) => void;
   onTriggerGame: (gameId: GameId) => void;
+  onTriggerBackdoor?: () => void;
   onCollectCrystal: (crystalId: number) => void;
   onGokartLapComplete?: (
     lapMs: number,
@@ -154,6 +167,9 @@ export class MvccaWorldEngine {
   private inflatables!: InflatablesBuildResult;
   private wildlife!: WildlifeSystem;
   private ufoEvent!: UfoAbductionController;
+  private backdoorPortals!: BackdoorPortalMarkers;
+  private backdoorGarage!: BackdoorGarageBuildResult;
+  private pianoAmphitheater!: PianoAmphitheaterResult;
   private helicopter!: HelicopterRig;
   private vehicleVisual!: VehicleVisualRig;
   private landingObstacles: LandingObstacle[] = [];
@@ -215,6 +231,14 @@ export class MvccaWorldEngine {
   private lastPointerY = 0;
   private currentCamPos = new THREE.Vector3(0, 20, 120);
   private currentCamLook = new THREE.Vector3(0, 4, 80);
+
+  // Free panoramic Drone camera state (leaves vehicle parked with zero collisions)
+  private droneActive = false;
+  private dronePos = new THREE.Vector3(0, 30, 80);
+  private droneYaw = 0;
+  private dronePitch = -0.35;
+  private droneClimbInput = 0;
+  private droneTurnInput = 0;
 
   private groundPhysMat!: CANNON.Material;
   private chassisPhysMat!: CANNON.Material;
@@ -297,6 +321,9 @@ export class MvccaWorldEngine {
     targetY: number;
   }[] = [];
   private fireworkTimer = 0.8;
+  private islandStayClock = 0;
+  private concertModalActive = false;
+  private concertKeyTimer = 0;
 
   // Ferris Wheel Ride Camera State
   private ridingFerris = false;
@@ -638,6 +665,24 @@ export class MvccaWorldEngine {
     });
     this.scene.add(this.ufoEvent.group);
 
+    this.backdoorPortals = buildBackdoorPortalMarkers(this.themeStyle);
+    this.backdoorPortals.setZones(
+      this.config.appsList.some((a) => a.zone === 'piazza'),
+      this.config.appsList.some((a) => a.zone === 'grotta')
+    );
+    this.scene.add(this.backdoorPortals.group);
+
+    this.backdoorGarage = buildBackdoorGarage(this.themeStyle);
+    this.scene.add(this.backdoorGarage.group);
+    this.backdoorGarage.colliders.forEach((b) => {
+      b.material = this.groundPhysMat;
+      this.world.addBody(b);
+    });
+    this.landingObstacles.push(...this.backdoorGarage.landingObstacles);
+
+    this.pianoAmphitheater = buildPianoAmphitheater(this.themeStyle);
+    this.scene.add(this.pianoAmphitheater.group);
+
     this.aiKarts = createAiKartsState();
     this.aiKartRigs = this.aiKarts.map((k) => {
       const rig = buildAiKartVisual(k, this.isSoftwareGl);
@@ -760,9 +805,11 @@ export class MvccaWorldEngine {
           const len = Math.hypot(dx, dz) || 1;
           pole.vibDirX = dx / len;
           pole.vibDirZ = dz / len;
-          audioSynth.playMetalImpact(false);
-          if (pole.kind === 'lamp' && pole.bulbMat && pole.pointLight) {
+          if (pole.kind === 'lamp' && pole.bulbMat) {
+            audioSynth.playLampChime();
             this.triggerStreetLampHit(pole);
+          } else {
+            audioSynth.playMetalImpact(false);
           }
         }
         return;
@@ -1118,6 +1165,61 @@ export class MvccaWorldEngine {
     this.school.setLogoUrl(logoUrl);
   }
 
+  public setBackdoorZones(hasPiazza: boolean, hasGrotta: boolean): void {
+    this.backdoorPortals?.setZones(hasPiazza, hasGrotta);
+  }
+
+  public isNearBackdoorGarage(): boolean {
+    if (!this.backdoorGarage || !this.chassisBody) return false;
+    const p = this.chassisBody.position;
+    const m = this.backdoorGarage.markerWorldPos;
+    return Math.hypot(p.x - m.x, p.z - m.z) < 7.5 && Math.abs(p.y - m.y) < 5.0;
+  }
+
+  public setConcertActive(active: boolean): void {
+    this.concertModalActive = active;
+  }
+
+  public enterDroneMode(): void {
+    if (this.ridingFerris) this.exitFerrisWheel();
+    const p = this.chassisBody.position;
+    const euler = new THREE.Euler().setFromQuaternion(this.vehicleVisual.root.quaternion, 'YXZ');
+    const backX = p.x - Math.sin(euler.y) * 14;
+    const backZ = p.z - Math.cos(euler.y) * 14;
+    const startY = THREE.MathUtils.clamp(
+      Math.max(this.visualChassisY + 18, groundHeightAt(backX, backZ) + 12),
+      groundHeightAt(backX, backZ) + 4,
+      120
+    );
+    this.dronePos.set(backX, startY, backZ);
+    this.droneYaw = euler.y;
+    this.dronePitch = -0.35;
+    this.droneClimbInput = 0;
+    this.droneTurnInput = 0;
+    this.droneActive = true;
+    this.camVelYaw = 0;
+    this.camVelPitch = 0;
+    this.chassisBody.velocity.setZero();
+    this.chassisBody.angularVelocity.setZero();
+    this.currentCamPos.copy(this.dronePos);
+    this.hudEmitAccum = 0.15;
+  }
+
+  public exitDroneMode(): void {
+    if (!this.droneActive) return;
+    this.droneActive = false;
+    this.droneClimbInput = 0;
+    this.droneTurnInput = 0;
+    this.camVelYaw = 0;
+    this.camVelPitch = 0;
+    this.hudEmitAccum = 0.15;
+  }
+
+  public setDroneInput(climb: number, turn: number): void {
+    this.droneClimbInput = THREE.MathUtils.clamp(climb, -1, 1);
+    this.droneTurnInput = THREE.MathUtils.clamp(turn, -1, 1);
+  }
+
   public applyThemeStyle(theme: ThemeStyle): void {
     this.themeStyle = theme;
     const isRiso = theme === 'riso';
@@ -1128,6 +1230,9 @@ export class MvccaWorldEngine {
     this.inflatables.applyTheme(theme);
     this.wildlife.applyTheme(theme);
     this.ufoEvent.applyTheme(theme);
+    this.backdoorPortals.applyTheme(theme);
+    this.backdoorGarage.applyTheme(theme);
+    this.pianoAmphitheater?.applyTheme(theme);
     this.helicopter.applyTheme(theme);
     this.rebuildVehicleVisual();
     this.aiKartRigs.forEach((rig) => rig.applyTheme(theme));
@@ -1303,13 +1408,27 @@ export class MvccaWorldEngine {
     const isNight = mode === 'night';
     const isSunsetOrNight = mode === 'night' || mode === 'sunset';
     for (const pr of this.landmarks.poleRigs) {
-      if (pr.kind === 'lamp' && pr.pointLight && pr.bulbMat) {
+      if (pr.kind === 'lamp' && pr.bulbMat) {
         pr.lit = isSunsetOrNight;
-        pr.pointLight.intensity = isNight ? 34 : isSunsetOrNight ? 12 : 0;
         pr.bulbMat.emissiveIntensity = isNight ? 2.6 : isSunsetOrNight ? 1.2 : 0.05;
-        pr.pointLight.color.setHex(pr.colorHex);
         pr.bulbMat.color.setHex(pr.colorHex);
         pr.bulbMat.emissive.setHex(pr.colorHex);
+        if (pr.pointLight) {
+          pr.pointLight.intensity = isNight ? 54 : isSunsetOrNight ? 20 : 0;
+          pr.pointLight.color.setHex(pr.colorHex);
+        }
+        pr.pivot.traverse((child) => {
+          if (child instanceof THREE.Mesh && child.userData.isLampPool) {
+            const pm = child.material as THREE.MeshBasicMaterial;
+            pm.color.setHex(pr.colorHex);
+            pm.blending = isRiso ? THREE.NormalBlending : THREE.AdditiveBlending;
+            pm.opacity = isNight ? (isRiso ? 0.3 : 0.44) : isSunsetOrNight ? 0.2 : 0.0;
+          } else if (child instanceof THREE.Sprite && child.userData.isLampHalo) {
+            const hm = child.material as THREE.SpriteMaterial;
+            hm.color.setHex(pr.colorHex);
+            hm.opacity = isNight ? (isRiso ? 0.32 : 0.46) : isSunsetOrNight ? 0.22 : 0.0;
+          }
+        });
       }
     }
     this.updateHeadlightsForTime();
@@ -1731,16 +1850,22 @@ export class MvccaWorldEngine {
       this.triggerHorn();
     }
 
-    if (k === 'escape' && this.ridingFerris) {
-      this.exitFerrisWheel();
-      return;
+    if (k === 'escape') {
+      if (this.droneActive) {
+        this.exitDroneMode();
+        return;
+      }
+      if (this.ridingFerris) {
+        this.exitFerrisWheel();
+        return;
+      }
     }
 
-    if (k === 'shift') {
+    if (k === 'shift' && !this.droneActive) {
       this.triggerTurbo();
     }
 
-    if (k === 'e') {
+    if (k === 'e' && !this.droneActive) {
       if (this.ridingFerris) {
         this.exitFerrisWheel();
         return;
@@ -1748,6 +1873,8 @@ export class MvccaWorldEngine {
       const near = this.findNearbyStation();
       if (near && this.config.gamesEnabled[near.gameId]) {
         this.callbacks.onTriggerGame(near.gameId);
+      } else if (this.isNearBackdoorGarage()) {
+        this.callbacks.onTriggerBackdoor?.();
       } else if (this.isNearFerrisWheel()) {
         this.enterFerrisWheel();
       }
@@ -1786,7 +1913,14 @@ export class MvccaWorldEngine {
     this.lastPointerY = e.clientY;
     if (Math.abs(dx) > 160 || Math.abs(dy) > 160) return;
     this.orbitIdleTimer = 0;
-    if (this.ridingFerris) {
+    if (this.droneActive) {
+      const dyaw = -dx * 0.0062;
+      const dpitch = -dy * 0.0048;
+      this.droneYaw += dyaw;
+      this.dronePitch = THREE.MathUtils.clamp(this.dronePitch + dpitch, -1.25, 0.45);
+      this.camVelYaw = dyaw * 20;
+      this.camVelPitch = dpitch * 20;
+    } else if (this.ridingFerris) {
       const dyaw = -dx * 0.0068;
       const dpitch = -dy * 0.0052;
       this.ferrisLookYaw += dyaw;
@@ -1976,6 +2110,18 @@ export class MvccaWorldEngine {
       c.mesh.rotation.y = this.elapsed * 1.9;
       c.mesh.position.y = c.y + Math.sin(this.elapsed * 2.5 + c.id) * 0.25;
     }
+    this.backdoorPortals.update(this.elapsed);
+    this.backdoorGarage.update(this.elapsed, dt);
+    if (this.mode === 'playing' || this.mode === 'modal') {
+      this.islandStayClock += dt;
+    }
+    this.concertKeyTimer = Math.max(0, this.concertKeyTimer - dt);
+    this.pianoAmphitheater?.update(
+      this.elapsed,
+      dt,
+      this.concertModalActive || this.concertKeyTimer > 0,
+      this.timeMode
+    );
 
     // 2. Vehicle Controls & Physics
     this.waterCooldown = Math.max(0, this.waterCooldown - dt);
@@ -2160,6 +2306,7 @@ export class MvccaWorldEngine {
       this.activePianoKeyIdx = hitKeyIdx;
       const hitKey = this.landmarks.pianoKeys[hitKeyIdx];
       hitKey.pressedTimer = 0.38;
+      this.concertKeyTimer = 14.0;
       audioSynth.playPianoNote(hitKey.freq);
     } else if (hitKeyIdx === -1) {
       this.activePianoKeyIdx = -1;
@@ -2291,16 +2438,18 @@ export class MvccaWorldEngine {
         gokartLapCount: this.lapTracker.lapCount,
         gokartSectorsVisited: sectorsVisitedCount,
         gokartTotalSectors: GOKART_TOTAL_SECTORS,
+        nearBackdoorGarage: !this.droneActive && this.isNearBackdoorGarage(),
+        droneActive: this.droneActive,
       });
     }
   }
 
   private applyVehicleControls(dt = 0.016): void {
     const ufoLocked = this.ufoEvent.areControlsLocked();
-    const canDrive = this.mode === 'playing' && !this.ridingFerris && !ufoLocked;
+    const canDrive = this.mode === 'playing' && !this.ridingFerris && !this.droneActive && !ufoLocked;
     let accelInput = 0;
     let steerInput = 0;
-    let braking = this.ridingFerris || ufoLocked;
+    let braking = this.ridingFerris || this.droneActive || ufoLocked;
 
     let rawSteerInput = 0;
     let usingAnalogSteer = false;
@@ -2876,15 +3025,28 @@ export class MvccaWorldEngine {
   }
 
   private triggerStreetLampHit(pole: PoleRig): void {
-    if (!pole.bulbMat || !pole.pointLight) return;
+    if (!pole.bulbMat) return;
     const nextHex = nextStreetLampColor(pole.colorHex, pole.lit);
     pole.lit = true;
     pole.colorHex = nextHex;
     pole.bulbMat.color.setHex(nextHex);
     pole.bulbMat.emissive.setHex(nextHex);
-    pole.pointLight.color.setHex(nextHex);
-    pole.pointLight.intensity = 40;
-    pole.bulbMat.emissiveIntensity = 3.0;
+    pole.bulbMat.emissiveIntensity = 3.2;
+    if (pole.pointLight) {
+      pole.pointLight.color.setHex(nextHex);
+      pole.pointLight.intensity = 68;
+    }
+    pole.pivot.traverse((child) => {
+      if (child instanceof THREE.Mesh && child.userData.isLampPool) {
+        const pm = child.material as THREE.MeshBasicMaterial;
+        pm.color.setHex(nextHex);
+        pm.opacity = 0.52;
+      } else if (child instanceof THREE.Sprite && child.userData.isLampHalo) {
+        const hm = child.material as THREE.SpriteMaterial;
+        hm.color.setHex(nextHex);
+        hm.opacity = 0.58;
+      }
+    });
   }
 
   private spawnTreeSurprise(tree: TreeRig): void {
@@ -3135,8 +3297,10 @@ export class MvccaWorldEngine {
   private updateFireworks(dt: number): void {
     if (!this.fireworkMesh || !this.fireworkMesh.visible) return;
 
+    // Fireworks activate strictly for 1 minute every 5 minutes of island stay!
+    const fireworkWindowActive = (this.islandStayClock % 300) < 60;
     this.fireworkTimer -= dt;
-    if (this.fireworkTimer <= 0) {
+    if (fireworkWindowActive && this.fireworkTimer <= 0) {
       this.fireworkTimer = 0.85 + Math.random() * 0.9;
       const slot = this.fireworkParticles.find((p) => p.life <= 0);
       if (slot) {
@@ -3450,7 +3614,10 @@ export class MvccaWorldEngine {
 
     // Smooth rotational inertia when finger/mouse releases drag
     if (!this.isDraggingCam && (Math.abs(this.camVelYaw) > 0.001 || Math.abs(this.camVelPitch) > 0.001)) {
-      if (this.ridingFerris) {
+      if (this.droneActive) {
+        this.droneYaw += this.camVelYaw * dt;
+        this.dronePitch = THREE.MathUtils.clamp(this.dronePitch + this.camVelPitch * dt, -1.25, 0.45);
+      } else if (this.ridingFerris) {
         this.ferrisLookYaw += this.camVelYaw * dt;
         this.ferrisLookPitch = THREE.MathUtils.clamp(this.ferrisLookPitch + this.camVelPitch * dt, -0.78, 0.72);
       } else {
@@ -3460,6 +3627,59 @@ export class MvccaWorldEngine {
       const decay = Math.exp(-8.5 * dt);
       this.camVelYaw *= decay;
       this.camVelPitch *= decay;
+    }
+
+    // Free panoramic Drone camera (collision-free flyover, vehicle stays parked)
+    if (this.droneActive) {
+      if (this.mode === 'playing') {
+        let forwardIn = 0;
+        let strafeIn = 0;
+        if (this.keys.has('w') || this.keys.has('arrowup')) forwardIn += 1;
+        if (this.keys.has('s') || this.keys.has('arrowdown')) forwardIn -= 1;
+        if (this.keys.has('d') || this.keys.has('arrowright')) strafeIn += 1;
+        if (this.keys.has('a') || this.keys.has('arrowleft')) strafeIn -= 1;
+        if (Math.abs(this.joyThrottle) > 0.02) forwardIn = this.joyThrottle;
+        if (Math.abs(this.joySteer) > 0.02) strafeIn = this.joySteer;
+
+        let climbIn = this.droneClimbInput;
+        if (this.keys.has('q')) climbIn += 1;
+        if (this.keys.has('z')) climbIn -= 1;
+
+        this.droneYaw += this.droneTurnInput * 1.65 * dt;
+
+        const moveSpeed = 38 * dt;
+        const fx = Math.sin(this.droneYaw);
+        const fz = Math.cos(this.droneYaw);
+        const rx = -fz;
+        const rz = fx;
+        this.dronePos.x += (fx * forwardIn + rx * strafeIn) * moveSpeed;
+        this.dronePos.z += (fz * forwardIn + rz * strafeIn) * moveSpeed;
+
+        const maxR = 420;
+        const curR = Math.hypot(this.dronePos.x, this.dronePos.z);
+        if (curR > maxR) {
+          const s = maxR / curR;
+          this.dronePos.x *= s;
+          this.dronePos.z *= s;
+        }
+
+        const minY = Math.max(4, groundHeightAt(this.dronePos.x, this.dronePos.z) + 4);
+        this.dronePos.y = THREE.MathUtils.clamp(
+          this.dronePos.y + climbIn * 24 * dt,
+          minY,
+          120
+        );
+      }
+
+      const cosP = Math.cos(this.dronePitch);
+      const lookX = this.dronePos.x + Math.sin(this.droneYaw) * cosP * 28;
+      const lookY = this.dronePos.y + Math.sin(this.dronePitch) * 28;
+      const lookZ = this.dronePos.z + Math.cos(this.droneYaw) * cosP * 28;
+      this.currentCamPos.copy(this.dronePos);
+      this.currentCamLook.set(lookX, lookY, lookZ);
+      this.camera.position.copy(this.currentCamPos);
+      this.camera.lookAt(this.currentCamLook);
+      return;
     }
 
     // Rideable Ferris Wheel Cabin #0 panoramic view

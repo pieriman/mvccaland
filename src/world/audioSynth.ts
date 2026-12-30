@@ -318,6 +318,34 @@ class MvccaAudioSynth {
   }
 
   /**
+   * Bright musical tubular-bell "din" chime when bumping a streetlamp.
+   */
+  public playLampChime(): void {
+    if (!this.enabled || !this.ctx) return;
+    const t = this.ctx.currentTime;
+    const scale = [587.33, 659.25, 783.99, 880.0, 1046.5];
+    const freq = scale[Math.floor(Math.random() * scale.length)];
+    const partials: [number, number, number][] = [
+      [1.0, 0.16, 0.92],
+      [2.0, 0.08, 0.56],
+      [3.01, 0.04, 0.34],
+    ];
+    for (const [ratio, gainVal, dur] of partials) {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq * ratio, t);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(gainVal, t + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      osc.connect(g);
+      g.connect(this.ctx.destination);
+      osc.start(t);
+      osc.stop(t + dur + 0.03);
+    }
+  }
+
+  /**
    * Dry crisp plastic clack (bowling pins, cones).
    */
   public playPlasticClack(): void {

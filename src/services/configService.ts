@@ -667,18 +667,23 @@ export function parseMvccaConfig(raw: Record<string, unknown>): MvccaConfig {
 
 export async function fetchMvccaConfig(): Promise<MvccaConfig> {
   const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), 3200);
+  const timeout = window.setTimeout(() => controller.abort(), 5000);
   try {
     const res = await fetch(`${MVCCA_BASE_URL}/wp-json/mvcca/v1/config?t=${Date.now()}`, {
       signal: controller.signal,
       headers: { Accept: 'application/json' },
     });
     window.clearTimeout(timeout);
-    if (!res.ok) return DEFAULT_CONFIG;
+    if (!res.ok) {
+      console.warn(`[MVCCA Config] Risposta non valida da WordPress (HTTP ${res.status}): uso configurazione predefinita.`);
+      return DEFAULT_CONFIG;
+    }
     const raw = (await res.json()) as Record<string, unknown>;
     return parseMvccaConfig(raw);
-  } catch {
+  } catch (err) {
     window.clearTimeout(timeout);
+    const reason = err instanceof Error ? err.message : 'errore di rete';
+    console.warn(`[MVCCA Config] Impossibile raggiungere wp-json/mvcca/v1/config (${reason}): uso configurazione predefinita.`);
     return DEFAULT_CONFIG;
   }
 }

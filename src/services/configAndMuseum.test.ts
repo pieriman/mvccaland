@@ -124,6 +124,16 @@ test('parseMvccaConfig parses Backdoor apps_list, filters zone nessuna, and fall
   assert.equal(fromLegacy[0].emoji, '🦉');
   assert.equal(fromLegacy[0].zone, 'piazza');
   assert.equal(fromLegacy[1].zone, 'grotta');
+
+  // Single valid item missing zone or pageUrl must NOT be dropped
+  const singleValid = parseBackdoorApps(
+    [{ id: 9, title: 'Solo URL', url: 'https://www.mvcca.it/apps/solo/' }],
+    ''
+  );
+  assert.equal(singleValid.length, 1);
+  assert.equal(singleValid[0].zone, 'piazza');
+  assert.equal(singleValid[0].url, 'https://www.mvcca.it/apps/solo/');
+  assert.equal(singleValid[0].pageUrl, '');
 });
 
 test('parseRuotaPhrases supports both pipe | and colon : separators', () => {

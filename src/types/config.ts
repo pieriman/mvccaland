@@ -118,4 +118,6 @@ export interface WorldHudSnapshot {
   speedLimiterActive?: boolean;
   gokartSectorsVisited?: number;
   gokartTotalSectors?: number;
+  nearBackdoorGarage?: boolean;
+  droneActive?: boolean;
 }

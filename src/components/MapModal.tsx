@@ -31,6 +31,7 @@ interface Props {
   crystals: CrystalState;
   onAirliftTo: (x: number, z: number, yaw?: number) => void;
   onOpenBackdoor?: (zone: 'all' | 'piazza' | 'grotta') => void;
+  onEnterDrone?: () => void;
   onClose: () => void;
 }
 
@@ -42,6 +43,7 @@ export const MapModal: React.FC<Props> = ({
   crystals,
   onAirliftTo,
   onOpenBackdoor,
+  onEnterDrone,
   onClose,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -340,7 +342,7 @@ export const MapModal: React.FC<Props> = ({
   );
 
   const renderBackdoorLink = (app: BackdoorApp) => {
-    const href = app.pageUrl || app.url;
+    const href = app.url || app.pageUrl;
     return (
       <a
         key={app.id}
@@ -431,14 +433,29 @@ export const MapModal: React.FC<Props> = ({
               {isRiso ? 'Planimetria Riso · Chiusi' : 'Mappa Valle di Chiusi'}
             </h2>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Chiudi Mappa"
-            className="riso-btn px-3 py-1.5 text-sm font-bold"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {onEnterDrone && (
+              <button
+                type="button"
+                data-testid="map-btn-drone"
+                onClick={() => {
+                  onEnterDrone();
+                  onClose();
+                }}
+                className="riso-btn-pink px-3 py-1.5 text-xs font-extrabold whitespace-nowrap"
+              >
+                🛸 Modalità Drone
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Chiudi Mappa"
+              className="riso-btn px-3 py-1.5 text-sm font-bold"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         <div className="mt-4 grid grid-cols-1 md:grid-cols-[380px_1fr] gap-5 items-start">
@@ -520,7 +537,7 @@ export const MapModal: React.FC<Props> = ({
               <div data-testid="map-backdoor-section" className="space-y-2 pt-1">
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-[11px] font-extrabold uppercase tracking-wider opacity-75">
-                    🕹️ Backdoor App ({config.appsList.length})
+                    🚪 Porta sul retro ({config.appsList.length})
                   </p>
                   {onOpenBackdoor && (
                     <button

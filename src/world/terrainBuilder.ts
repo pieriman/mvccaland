@@ -304,10 +304,62 @@ export function buildTerrainAndNature(
     polygonOffsetUnits: -1,
   });
 
+  // Dirt track material for the pond loop (no asphalt, no painted dashed line)
+  const dirtCanvas = document.createElement('canvas');
+  dirtCanvas.width = 256;
+  dirtCanvas.height = 256;
+  const dCtx = dirtCanvas.getContext('2d')!;
+  const drawDirtTexture = (isRiso: boolean) => {
+    dCtx.fillStyle = isRiso ? '#E6D6B8' : '#A98A63';
+    dCtx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 480; i++) {
+      const px = (i * 73) % 256;
+      const py = (i * 137) % 256;
+      const r = 1.4 + (i % 3) * 1.1;
+      dCtx.fillStyle = isRiso
+        ? i % 3 === 0
+          ? 'rgba(138, 102, 62, 0.34)'
+          : 'rgba(24, 24, 24, 0.14)'
+        : i % 3 === 0
+          ? 'rgba(110, 82, 48, 0.42)'
+          : 'rgba(220, 198, 160, 0.25)';
+      dCtx.beginPath();
+      dCtx.arc(px, py, r, 0, Math.PI * 2);
+      dCtx.fill();
+    }
+    // Subtle wheel rut tracks running longitudinally
+    dCtx.fillStyle = isRiso ? 'rgba(138, 102, 62, 0.18)' : 'rgba(84, 62, 38, 0.22)';
+    dCtx.fillRect(48, 0, 38, 256);
+    dCtx.fillRect(170, 0, 38, 256);
+  };
+  drawDirtTexture(true);
+  const dirtTex = new THREE.CanvasTexture(dirtCanvas);
+  dirtTex.colorSpace = THREE.SRGBColorSpace;
+  dirtTex.wrapS = THREE.RepeatWrapping;
+  dirtTex.wrapT = THREE.RepeatWrapping;
+  dirtTex.anisotropy = maxAniso;
+
+  const dirtRoadMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: dirtTex,
+    roughness: 0.96,
+    metalness: 0.0,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  const dirtEdgeMat = new THREE.MeshBasicMaterial({
+    color: 0xc2a87f,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+
   for (const road of ROAD_PATHS) {
     const isClimb = road.id === 'fontanelle';
     const isCoastal = road.id === 'coastal_ring';
-    const lift = isClimb ? 0.22 : 0.14;
+    const isDirt = road.id === 'pond_boulevard';
+    const lift = isClimb ? 0.22 : isDirt ? 0.11 : 0.14;
     const heightSampler = isCoastal ? roadSurfaceHeightAt : groundHeightAt;
     const roadPts =
       road.id === 'gokart_connector'
@@ -329,9 +381,39 @@ export function buildTerrainAndNature(
       heightSampler,
       true
     );
-    const ribbonMesh = new THREE.Mesh(ribbonGeo, roadMat);
+    const ribbonMesh = new THREE.Mesh(ribbonGeo, isDirt ? dirtRoadMat : roadMat);
     ribbonMesh.receiveShadow = !isSoftwareGl;
     group.add(ribbonMesh);
+
+    if (isDirt) {
+      // Soft earthen shoulder edges only — no painted stripes or dashed center line!
+      const leftEdge = buildRoadSideStripGeometry(
+        curve,
+        divisions,
+        road.width * 0.5,
+        0.55,
+        lift - 0.03,
+        1,
+        undefined,
+        road.closed,
+        heightSampler,
+        true
+      );
+      const rightEdge = buildRoadSideStripGeometry(
+        curve,
+        divisions,
+        road.width * 0.5,
+        0.55,
+        lift - 0.03,
+        -1,
+        undefined,
+        road.closed,
+        heightSampler,
+        true
+      );
+      group.add(new THREE.Mesh(leftEdge, dirtEdgeMat), new THREE.Mesh(rightEdge, dirtEdgeMat));
+      continue;
+    }
 
     const leftBorderGeo = buildRoadSideStripGeometry(
       curve,
@@ -513,9 +595,69 @@ export function buildTerrainAndNature(
   }
   group.add(bridgeGroup);
 
-  // Clean Roundabouts at intersections (raised slightly so trimmed road stubs tuck seamlessly underneath)
+  // Clean Roundabouts at intersections (Luna Park plaza uses seamless packed dirt instead of asphalt)
   const rbCenterMat = new THREE.MeshStandardMaterial({ color: RISO_HEX.green, roughness: 0.85 });
   for (const rb of ROUNDABOUTS) {
+    const isLunaPark = Math.hypot(rb.x - LUNA_PARK_POS.x, rb.z - LUNA_PARK_POS.z) < 4;
+    if (isLunaPark) {
+      const plazaCanvas = document.createElement('canvas');
+      plazaCanvas.width = 512;
+      plazaCanvas.height = 512;
+      const pCtx = plazaCanvas.getContext('2d')!;
+      pCtx.fillStyle = '#c4a67c';
+      pCtx.fillRect(0, 0, 512, 512);
+
+      // Soft radial darkening toward outer rim for an organic compacted fairground circle
+      const grad = pCtx.createRadialGradient(256, 256, 40, 256, 256, 256);
+      grad.addColorStop(0, 'rgba(218, 192, 148, 0.38)');
+      grad.addColorStop(0.7, 'rgba(182, 146, 102, 0.08)');
+      grad.addColorStop(1, 'rgba(128, 96, 62, 0.38)');
+      pCtx.fillStyle = grad;
+      pCtx.fillRect(0, 0, 512, 512);
+
+      // Deterministic fine stippled pebbles & packed earth grain (no longitudinal rut stripes!)
+      let seed = 4217;
+      const rand = () => {
+        seed = (seed * 16807) % 2147483647;
+        return (seed - 1) / 2147483646;
+      };
+      for (let i = 0; i < 1600; i++) {
+        const px = rand() * 512;
+        const py = rand() * 512;
+        const sz = 1 + rand() * 3.2;
+        pCtx.fillStyle =
+          rand() > 0.45
+            ? `rgba(116, 86, 54, ${0.08 + rand() * 0.16})`
+            : `rgba(240, 224, 192, ${0.1 + rand() * 0.18})`;
+        pCtx.beginPath();
+        pCtx.arc(px, py, sz, 0, Math.PI * 2);
+        pCtx.fill();
+      }
+
+      const plazaTex = new THREE.CanvasTexture(plazaCanvas);
+      plazaTex.colorSpace = THREE.SRGBColorSpace;
+      plazaTex.anisotropy = maxAniso;
+
+      const dirtPlazaMat = new THREE.MeshStandardMaterial({
+        map: plazaTex,
+        roughness: 0.96,
+        metalness: 0.0,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
+      });
+
+      const py = groundHeightAt(rb.x, rb.z) + 0.175;
+      const dirtPlaza = new THREE.Mesh(
+        new THREE.CylinderGeometry(24.0, 24.8, 0.12, 40),
+        dirtPlazaMat
+      );
+      dirtPlaza.position.set(rb.x, py, rb.z);
+      dirtPlaza.receiveShadow = !isSoftwareGl;
+      group.add(dirtPlaza);
+      continue;
+    }
+
     const ry = groundHeightAt(rb.x, rb.z) + 0.195;
     const outerDisc = new THREE.Mesh(
       new THREE.CylinderGeometry(rb.radius + 0.44, rb.radius + 0.44, 0.06, 36),
@@ -1523,6 +1665,9 @@ export function buildTerrainAndNature(
       roadBorderLeftMat.color.setHex(RISO_HEX.pink);
       roadBorderRightMat.color.setHex(RISO_HEX.blue);
       rbCenterMat.color.setHex(RISO_HEX.teal);
+      drawDirtTexture(true);
+      dirtTex.needsUpdate = true;
+      dirtEdgeMat.color.setHex(0xcab693);
 
       gokartTrackMat.color.setHex(0xffffff);
       gokartTrackMat.map = risoTrackTex;
@@ -1566,6 +1711,9 @@ export function buildTerrainAndNature(
       roadBorderLeftMat.color.setHex(RALLY_HEX.dirt);
       roadBorderRightMat.color.setHex(RALLY_HEX.dirt);
       rbCenterMat.color.setHex(RALLY_HEX.green);
+      drawDirtTexture(false);
+      dirtTex.needsUpdate = true;
+      dirtEdgeMat.color.setHex(0x8c6d48);
 
       gokartTrackMat.color.setHex(0x2b2e35);
       gokartTrackMat.map = null;

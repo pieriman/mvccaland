@@ -38,6 +38,7 @@ import {
   BOLLARD_PENALTY_MAX_KMH,
   BOLLARD_RESPAWN_SECONDS,
   ISLAND_LIMITER_SPEED_KMH,
+  ISLAND_OFFROAD_MAX_KMH,
   CAR_MAX_CRUISE_SPEED_KMH,
   UNDERPASS_BOOST_SPEED_KMH,
   GOKART_OFFTRACK_SAND_MAX_KMH,
@@ -441,8 +442,9 @@ test('stabilizeHighSpeedYawRate damps high-speed yaw, clamps snap spins, and dam
   assert.ok(extremeSpin <= 1.35, `Expected extreme high-speed spin clamped, got ${extremeSpin}`);
 });
 
-test('Off-track bogging applies ONLY within 25m of Go-Kart edges; normal island meadows run at full 75 km/h', () => {
+test('Off-track bogging applies within 25m of Go-Kart edges; everything non-road caps at 50 km/h', () => {
   assert.equal(GOKART_RUNOFF_BOG_MARGIN_M, 25);
+  assert.equal(ISLAND_OFFROAD_MAX_KMH, 50);
 
   const islandGrass = resolveVehicleMaxSpeedKmh({
     inGokartZone: false,
@@ -450,8 +452,17 @@ test('Off-track bogging applies ONLY within 25m of Go-Kart edges; normal island 
     onNorthBeachLaunch: false,
     surface: 'grass',
   });
-  assert.equal(islandGrass.maxKmh, ISLAND_LIMITER_SPEED_KMH);
+  assert.equal(islandGrass.maxKmh, ISLAND_OFFROAD_MAX_KMH);
   assert.equal(islandGrass.isBogged, false);
+
+  const islandSand = resolveVehicleMaxSpeedKmh({
+    inGokartZone: false,
+    inUnderpass: false,
+    onNorthBeachLaunch: false,
+    surface: 'sand',
+  });
+  assert.equal(islandSand.maxKmh, ISLAND_OFFROAD_MAX_KMH);
+  assert.equal(islandSand.isBogged, false);
 
   const nearSand = resolveVehicleMaxSpeedKmh({
     inGokartZone: true,
@@ -481,7 +492,7 @@ test('Off-track bogging applies ONLY within 25m of Go-Kart edges; normal island 
     distFromGokartEdge: 30,
   });
   assert.equal(farInfield.isBogged, false);
-  assert.equal(farInfield.maxKmh, ISLAND_LIMITER_SPEED_KMH);
+  assert.equal(farInfield.maxKmh, ISLAND_OFFROAD_MAX_KMH);
 });
 
 test('Go-Kart underpass floor sits at least 4.5m below Go-Kart asphalt surface', () => {

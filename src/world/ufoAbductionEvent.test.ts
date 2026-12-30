@@ -212,19 +212,28 @@ test('UfoAbductionController runs full ~6s abduction lock, 20-30s free-driving r
   assert.equal(controller.hasCameraOverride(), false);
   assert.equal(thereminStops, 1);
 
-  // Wait ~22.5s while driving freely (controls MUST stay unlocked!)
+  // Drive far away during the 22.5s wait (controls MUST stay unlocked during wait!)
+  const returnCtx = {
+    ...playCtx,
+    carX: 82,
+    carZ: -12,
+  };
   stepAll(23.0, 0.5);
   assert.equal(controller.getPhase(), 'return_descend');
-  assert.equal(controller.areControlsLocked(), false, 'Return drop must NEVER lock player controls');
-  assert.equal(controller.hasCameraOverride(), false);
+  assert.equal(controller.areControlsLocked(), true, 'Return drop locks controls just like abduction so player watches clearly');
+  assert.equal(controller.hasCameraOverride(), true, 'Return drop uses exact abduction-style camera framing');
+  const camTarget = controller.getCameraTarget({ x: returnCtx.carX, y: returnCtx.carY, z: returnCtx.carZ });
+  assert.ok(camTarget.camY >= 3.0);
   assert.equal(mutatedHex, UFO_MUTATION_COLORS.purple);
   assert.equal(thereminStarts, 2);
 
-  // Finish return drop & departure
+  // Finish return drop & departure near returnCtx? Check anchor moved near car on transition!
   stepAll(4.2, 0.2);
   assert.equal(controller.getPhase(), 'completed');
   assert.equal(cowVisible, true);
   assert.equal(cowAbducted, false, 'Mutated cow resumes grazing peacefully');
+  assert.equal(controller.areControlsLocked(), false);
+  assert.equal(controller.hasCameraOverride(), false);
   assert.equal(thereminStops, 2);
 
   // Must NEVER trigger a second time in the same session (neither bump nor proximity)

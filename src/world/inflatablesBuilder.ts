@@ -14,7 +14,7 @@ export interface InflatablesBuildResult {
 }
 
 interface AnimatedInflatable {
-  kind: 'cow_clown' | 'tube_man' | 'chameleon' | 'eiffel_upside_down' | 'liberty_tilted';
+  kind: 'cow_clown' | 'tube_man' | 'chameleon' | 'eiffel_upside_down' | 'liberty_tilted' | 'lemon_squeezer';
   root: THREE.Group;
   swayPivot: THREE.Group;
   phase: number;
@@ -490,6 +490,143 @@ function buildLibertyTilted(
   return { swayPivot, parts: [statueTilt, torchArm] };
 }
 
+function buildGiantLemonSqueezer(
+  isSoftwareGl: boolean,
+  registry: ThemedVinylEntry[]
+): { swayPivot: THREE.Group; parts: THREE.Object3D[] } {
+  const swayPivot = new THREE.Group();
+
+  const ceramicMat = makeThemedVinylMat(registry, RISO_HEX.paper, 0xfaf7f0);
+  const rimAccentMat = makeThemedVinylMat(registry, RISO_HEX.blue, 0x2d74d6);
+  const lemonSkinMat = makeThemedVinylMat(registry, RISO_HEX.yellow, 0xffd60a, 0xffb703, 0.12, 0.0);
+  const lemonPithMat = makeThemedVinylMat(registry, RISO_HEX.paper, 0xfffdf2);
+  const pulpMat = makeThemedVinylMat(registry, RISO_HEX.yellow, 0xf7b801);
+  const juiceMat = makeThemedVinylMat(registry, RISO_HEX.yellow, 0xffc300, 0xffb703, 0.22, 0.05);
+  const leafMat = makeThemedVinylMat(registry, RISO_HEX.green, 0x3fa34d);
+
+  // Ceramic dish base of the giant citrus squeezer ("spremiagrumi")
+  const dishBase = new THREE.Mesh(
+    new THREE.CylinderGeometry(2.65, 2.05, 0.82, 24),
+    ceramicMat
+  );
+  dishBase.position.y = 0.41;
+  dishBase.castShadow = !isSoftwareGl;
+  addInkEdges(dishBase, 30);
+  swayPivot.add(dishBase);
+
+  // Outer blue ceramic lip ring
+  const lipRing = new THREE.Mesh(
+    new THREE.TorusGeometry(2.62, 0.24, 10, 28),
+    rimAccentMat
+  );
+  lipRing.rotation.x = Math.PI / 2;
+  lipRing.position.y = 0.84;
+  addInkEdges(lipRing, 30);
+  swayPivot.add(lipRing);
+
+  // Pouring spout jutting out to one side
+  const spout = new THREE.Mesh(
+    new THREE.BoxGeometry(0.95, 0.36, 1.35),
+    ceramicMat
+  );
+  spout.position.set(2.85, 0.72, 0);
+  spout.rotation.z = -0.18;
+  addInkEdges(spout, 26);
+  swayPivot.add(spout);
+
+  // Golden lemon juice pool shimmering inside the dish
+  const juicePool = new THREE.Mesh(
+    new THREE.CylinderGeometry(2.38, 2.38, 0.14, 24),
+    juiceMat
+  );
+  juicePool.position.y = 0.82;
+  swayPivot.add(juicePool);
+
+  // Fluted reamer cone rising at the center of the dish
+  const coneBody = new THREE.Mesh(
+    new THREE.ConeGeometry(1.52, 2.35, 16),
+    ceramicMat
+  );
+  coneBody.position.y = 1.98;
+  coneBody.castShadow = !isSoftwareGl;
+  addInkEdges(coneBody, 30);
+  swayPivot.add(coneBody);
+
+  for (let i = 0; i < 8; i++) {
+    const ang = (i / 8) * Math.PI * 2;
+    const rib = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.1, 0.32), rimAccentMat);
+    rib.position.set(Math.cos(ang) * 0.72, 1.85, Math.sin(ang) * 0.72);
+    rib.rotation.y = -ang;
+    rib.rotation.z = 0.56;
+    swayPivot.add(rib);
+  }
+
+  // Giant half lemon being actively pressed & twisted onto the reamer cone!
+  const lemonPivot = new THREE.Group();
+  lemonPivot.position.set(0, 3.05, 0);
+
+  const lemonDome = new THREE.Mesh(
+    new THREE.SphereGeometry(1.98, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.56),
+    lemonSkinMat
+  );
+  lemonDome.scale.set(1.0, 1.18, 1.0);
+  lemonDome.castShadow = !isSoftwareGl;
+  addInkEdges(lemonDome, 32);
+  lemonPivot.add(lemonDome);
+
+  // White pith rim underneath the cut half
+  const pithDisc = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.92, 1.92, 0.16, 20),
+    lemonPithMat
+  );
+  pithDisc.position.y = -0.1;
+  lemonPivot.add(pithDisc);
+
+  // Juicy golden citrus face visible from low driving angles
+  const pulpDisc = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.72, 1.72, 0.14, 18),
+    pulpMat
+  );
+  pulpDisc.position.y = -0.18;
+  lemonPivot.add(pulpDisc);
+
+  // Pointy lemon tip on top
+  const tip = new THREE.Mesh(
+    new THREE.ConeGeometry(0.56, 0.78, 12),
+    lemonSkinMat
+  );
+  tip.position.y = 2.48;
+  addInkEdges(tip, 28);
+  lemonPivot.add(tip);
+
+  // Iconic bright green leaf jutting off the top tip
+  const leaf = new THREE.Mesh(
+    new THREE.SphereGeometry(0.62, 10, 8),
+    leafMat
+  );
+  leaf.scale.set(1.45, 0.18, 0.62);
+  leaf.position.set(0.88, 2.38, 0.25);
+  leaf.rotation.z = 0.28;
+  leaf.rotation.y = 0.35;
+  addInkEdges(leaf, 28);
+  lemonPivot.add(leaf);
+
+  lemonPivot.rotation.z = 0.14;
+  swayPivot.add(lemonPivot);
+
+  // 6 Animated cascading golden lemon juice droplets falling into the pool
+  const droplets: THREE.Object3D[] = [];
+  const dropGeo = new THREE.SphereGeometry(0.18, 8, 8);
+  for (let i = 0; i < 6; i++) {
+    const d = new THREE.Mesh(dropGeo, juiceMat);
+    d.scale.set(0.82, 1.38, 0.82);
+    swayPivot.add(d);
+    droplets.push(d);
+  }
+
+  return { swayPivot, parts: [lemonPivot, juicePool, ...droplets] };
+}
+
 export function buildRoundaboutInflatables(isSoftwareGl: boolean): InflatablesBuildResult {
   const group = new THREE.Group();
   const staticColliders: CANNON.Body[] = [];
@@ -514,6 +651,7 @@ export function buildRoundaboutInflatables(isSoftwareGl: boolean): InflatablesBu
     { x: 138, z: 32, yaw: -2.1, kind: 'chameleon', scale: 0.96 }, // East Luna Park & Bridge Junction
     { x: 0, z: 10, yaw: 0.25, kind: 'eiffel_upside_down', scale: 1.0 }, // South Tunnel Plaza
     { x: -146, z: 16, yaw: 0.95, kind: 'liberty_tilted', scale: 0.98 }, // West Coastal Junction
+    { x: -46, z: 42, yaw: 0.4, kind: 'lemon_squeezer', scale: 1.05 }, // SW Crossroads: Giant Lemon Squeezer Roundabout!
   ];
 
   const animated: AnimatedInflatable[] = [];
@@ -545,6 +683,9 @@ export function buildRoundaboutInflatables(isSoftwareGl: boolean): InflatablesBu
         break;
       case 'liberty_tilted':
         built = buildLibertyTilted(isSoftwareGl, themedMaterials);
+        break;
+      case 'lemon_squeezer':
+        built = buildGiantLemonSqueezer(isSoftwareGl, themedMaterials);
         break;
     }
 
@@ -640,6 +781,30 @@ export function buildRoundaboutInflatables(isSoftwareGl: boolean): InflatablesBu
         if (torchArm) {
           torchArm.rotation.z = Math.sin(elapsed * 2.6) * 0.08 * speedFactor;
         }
+      } else if (item.kind === 'lemon_squeezer') {
+        const [lemonPivot, juicePool, ...droplets] = item.parts;
+        if (lemonPivot) {
+          // Twist and press down onto the fluted cone in a rhythmic squeezing motion
+          lemonPivot.rotation.y = Math.sin(elapsed * 1.45) * 0.55;
+          lemonPivot.rotation.z = 0.14 + Math.cos(elapsed * 2.9) * 0.06;
+          lemonPivot.position.y = 2.96 + Math.sin(elapsed * 2.9) * 0.18;
+        }
+        if (juicePool) {
+          const swell = 1 + Math.sin(elapsed * 2.9 - 0.6) * 0.03;
+          juicePool.scale.set(swell, 1, swell);
+        }
+        droplets.forEach((drop, i) => {
+          const ang = (i / droplets.length) * Math.PI * 2 + elapsed * 0.3;
+          const t = (elapsed * 1.35 + i / droplets.length) % 1;
+          const r = 1.05 + t * 0.62;
+          drop.position.set(
+            Math.cos(ang) * r,
+            2.55 - t * 1.72,
+            Math.sin(ang) * r
+          );
+          const s = 0.72 + Math.sin(t * Math.PI) * 0.45;
+          drop.scale.set(0.8 * s, 1.35 * s, 0.8 * s);
+        });
       }
     }
   };

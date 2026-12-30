@@ -65,7 +65,6 @@ import {
   fetchMuseumExhibition,
 } from './services/museumService';
 import { MvccaWorldEngine, PARKING_POS } from './world/MvccaWorldEngine';
-import { LUNA_PARK_POS } from './world/terrainMath';
 import { MuseumInteriorEngine } from './world/MuseumInteriorEngine';
 import { GAMES_REGISTRY, getGameDisplayTitle } from './games/registry';
 import { audioSynth } from './world/audioSynth';
@@ -102,6 +101,7 @@ import { GarageModal } from './components/GarageModal';
 import { MapModal } from './components/MapModal';
 import { RewardsModal } from './components/RewardsModal';
 import { BackdoorModal } from './components/BackdoorModal';
+import { DroneHudControls } from './components/DroneHudControls';
 import { ArtworkModal } from './components/ArtworkModal';
 import { OmnichordModal } from './components/OmnichordModal';
 import { NicknameModal } from './components/NicknameModal';
@@ -502,6 +502,7 @@ export default function App() {
         viewMode === 'museum' || activeModal === 'bowling' || activeModal === 'cans';
       engineRef.current.setPaused(shouldPause);
       engineRef.current.setMode(started ? (isModalOrMuseum ? 'modal' : 'playing') : 'title');
+      engineRef.current.setConcertActive(activeModal === 'omnichord');
     }
     if (viewMode === 'museum') {
       audioSynth.silenceEngine();
@@ -526,6 +527,13 @@ export default function App() {
     setLogoImgFailed(false);
     engineRef.current?.setLogoUrl(config.logoUrl);
   }, [config.logoUrl]);
+
+  useEffect(() => {
+    engineRef.current?.setBackdoorZones(
+      config.appsList.some((a) => a.zone === 'piazza'),
+      config.appsList.some((a) => a.zone === 'grotta')
+    );
+  }, [config.appsList]);
 
   useEffect(() => {
     engineRef.current?.setRewardPerks({
@@ -666,6 +674,12 @@ export default function App() {
     setActiveModal(gameId);
   };
 
+  const handleTriggerBackdoorRef = useRef<() => void>(() => {});
+  handleTriggerBackdoorRef.current = () => {
+    setBackdoorZoneFilter('all');
+    setActiveModal('backdoor');
+  };
+
   const handleCollectCrystalRef = useRef<(id: number) => void>(() => {});
   handleCollectCrystalRef.current = (id: number) => {
     setCrystals((prev) => {
@@ -767,6 +781,7 @@ export default function App() {
       engine = new MvccaWorldEngine(el, config, garage, timeMode, themeStyle, crystals, {
         onHudUpdate: (snap) => setHud(snap),
         onTriggerGame: (gid) => handleTriggerGameRef.current(gid),
+        onTriggerBackdoor: () => handleTriggerBackdoorRef.current(),
         onCollectCrystal: (cid) => handleCollectCrystalRef.current(cid),
         onGokartLapComplete: (lapMs, isNewBest, coinsAwarded, bestLapMs) =>
           handleGokartLapCompleteRef.current(lapMs, isNewBest, coinsAwarded, bestLapMs),
@@ -782,6 +797,10 @@ export default function App() {
         goldHeliUnlocked: heliUnlocked,
       });
       engine.setMode(startDirectOnRoad ? 'playing' : 'title');
+      engine.setBackdoorZones(
+        config.appsList.some((a) => a.zone === 'piazza'),
+        config.appsList.some((a) => a.zone === 'grotta')
+      );
       engineRef.current = engine;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Contesto WebGL non disponibile';
@@ -1354,16 +1373,13 @@ export default function App() {
   const nearbyGameLabel = nearbyGame ? getGameDisplayTitle(nearbyGame, themeStyle) : '';
 
   const hasBackdoorApps = config.appsList.length > 0;
-  const hasBackdoorPiazza = config.appsList.some((a) => a.zone === 'piazza');
   const hasBackdoorGrotta = config.appsList.some((a) => a.zone === 'grotta');
-  const nearbyBackdoorZone: 'piazza' | 'grotta' | null =
-    viewMode === 'island' && hasBackdoorApps
-      ? (hud.inTunnel || hud.inUnderpass) && hasBackdoorGrotta
-        ? 'grotta'
-        : Math.hypot(hud.playerX - LUNA_PARK_POS.x, hud.playerZ - LUNA_PARK_POS.z) < 38 &&
-            hasBackdoorPiazza
-          ? 'piazza'
-          : null
+  const nearbyBackdoorZone: 'grotta' | null =
+    viewMode === 'island' &&
+    !hud.droneActive &&
+    hasBackdoorGrotta &&
+    (hud.inTunnel || hud.inUnderpass)
+      ? 'grotta'
       : null;
 
   const openBackdoorModal = (zone: 'all' | 'piazza' | 'grotta' = 'all') => {
@@ -1683,6 +1699,22 @@ export default function App() {
                     </button>
                   )}
 
+                  {hasBackdoorApps && (
+                    <button
+                      type="button"
+                      data-testid="btn-open-backdoor"
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        openBackdoorModal('all');
+                      }}
+                      aria-label="Apri Porta sul retro (App Backdoor)"
+                      className="riso-btn px-3 py-1.5 text-xs font-extrabold flex items-center gap-1 whitespace-nowrap shrink-0"
+                    >
+                      <span aria-hidden="true">🚪</span>
+                      <span>Porta sul retro</span>
+                    </button>
+                  )}
+
                   {/* Segmented Style Switch: RISO | RALLY */}
                   <div
                     role="group"
@@ -1809,22 +1841,6 @@ export default function App() {
                     <Trophy className="h-3.5 w-3.5 text-[#FF48B0]" />
                     <span>Premi</span>
                   </button>
-
-                  {hasBackdoorApps && (
-                    <button
-                      type="button"
-                      data-testid="btn-open-backdoor"
-                      onClick={(e) => {
-                        e.currentTarget.blur();
-                        openBackdoorModal('all');
-                      }}
-                      aria-label="Apri App Backdoor"
-                      className="riso-btn px-2.5 py-1.5 text-xs font-extrabold flex items-center gap-1 whitespace-nowrap shrink-0"
-                    >
-                      <span aria-hidden="true">🕹️</span>
-                      <span>Backdoor</span>
-                    </button>
-                  )}
 
                   {weather && seaState && (
                     <div
@@ -2328,7 +2344,7 @@ export default function App() {
                       </div>
                     )}
 
-                    {!hud.ridingFerrisWheel && hud.nearFerrisWheel && !nearbyGame && (
+                    {!hud.droneActive && !hud.ridingFerrisWheel && hud.nearFerrisWheel && !nearbyGame && (
                       <button
                         type="button"
                         data-testid="btn-enter-ferris"
@@ -2339,7 +2355,7 @@ export default function App() {
                       </button>
                     )}
 
-                    {nearbyGame && nearbyGame.mode === 'modal' && nearbyGame.id !== 'omnichord' && (
+                    {!hud.droneActive && nearbyGame && nearbyGame.mode === 'modal' && nearbyGame.id !== 'omnichord' && (
                       <button
                         type="button"
                         data-testid={`btn-play-${nearbyGame.id}`}
@@ -2350,19 +2366,27 @@ export default function App() {
                       </button>
                     )}
 
-                    {nearbyBackdoorZone &&
-                      !hud.ridingFerrisWheel &&
-                      !hud.nearFerrisWheel &&
-                      !nearbyGame && (
-                        <button
-                          type="button"
-                          data-testid={`btn-backdoor-zone-${nearbyBackdoorZone}`}
-                          onClick={() => openBackdoorModal(nearbyBackdoorZone)}
-                          className="riso-btn px-4 py-2 text-xs font-extrabold"
-                        >
-                          🕹️ App Backdoor · {nearbyBackdoorZone === 'grotta' ? 'Grotta' : 'Piazza'}
-                        </button>
-                      )}
+                    {!hud.droneActive && hud.nearBackdoorGarage && !hud.ridingFerrisWheel && (
+                      <button
+                        type="button"
+                        data-testid="btn-backdoor-garage"
+                        onClick={() => openBackdoorModal('all')}
+                        className="riso-btn-pink px-5 py-2.5 text-sm font-extrabold"
+                      >
+                        🚪 [E] Entra · Porta sul retro
+                      </button>
+                    )}
+
+                    {nearbyBackdoorZone && !hud.ridingFerrisWheel && (
+                      <button
+                        type="button"
+                        data-testid={`btn-backdoor-zone-${nearbyBackdoorZone}`}
+                        onClick={() => openBackdoorModal(nearbyBackdoorZone)}
+                        className="riso-btn px-4 py-2 text-xs font-extrabold"
+                      >
+                        🚪 Porta sul retro · Grotta
+                      </button>
+                    )}
                   </div>
 
                   {/* Right Cluster: Pedals + Minimap */}
@@ -2595,6 +2619,21 @@ export default function App() {
                         🚜 Strada
                       </button>
                     )}
+                    {hasBackdoorApps && (
+                      <button
+                        type="button"
+                        data-testid="btn-open-backdoor"
+                        onClick={(e) => {
+                          e.currentTarget.blur();
+                          openBackdoorModal('all');
+                        }}
+                        aria-label="Apri Porta sul retro (App Backdoor)"
+                        title="Porta sul retro"
+                        className="riso-btn px-2 py-1 text-[10px] font-extrabold whitespace-nowrap shrink-0"
+                      >
+                        🚪 Retro
+                      </button>
+                    )}
                     <div
                       data-testid="coins-badge"
                       className={`px-1.5 py-1 text-[10px] font-extrabold flex items-center gap-0.5 whitespace-nowrap shrink-0 tabular-nums ${
@@ -2764,21 +2803,6 @@ export default function App() {
                     >
                       <Trophy className="h-3.5 w-3.5 text-[#FF48B0]" />
                     </button>
-
-                    {hasBackdoorApps && (
-                      <button
-                        type="button"
-                        data-testid="btn-open-backdoor"
-                        onClick={(e) => {
-                          e.currentTarget.blur();
-                          openBackdoorModal('all');
-                        }}
-                        aria-label="Apri App Backdoor"
-                        className="riso-btn px-1.5 py-1 text-[10px] flex items-center justify-center shrink-0"
-                      >
-                        <span aria-hidden="true">🕹️</span>
-                      </button>
-                    )}
 
                     {viewMode === 'island' ? (
                       <button
@@ -3052,7 +3076,7 @@ export default function App() {
                       🎡 Scendi dalla Ruota
                     </button>
                   )}
-                  {viewMode === 'island' && !hud.ridingFerrisWheel && hud.nearFerrisWheel && !nearbyGame && (
+                  {viewMode === 'island' && !hud.droneActive && !hud.ridingFerrisWheel && hud.nearFerrisWheel && !nearbyGame && (
                     <button
                       type="button"
                       data-testid="btn-enter-ferris"
@@ -3062,7 +3086,7 @@ export default function App() {
                       🎡 Sali sulla Ruota
                     </button>
                   )}
-                  {viewMode === 'island' && nearbyGame && nearbyGame.mode === 'modal' && nearbyGame.id !== 'omnichord' && (
+                  {viewMode === 'island' && !hud.droneActive && nearbyGame && nearbyGame.mode === 'modal' && nearbyGame.id !== 'omnichord' && (
                     <button
                       type="button"
                       data-testid={`btn-play-${nearbyGame.id}`}
@@ -3072,20 +3096,26 @@ export default function App() {
                       Gioca: {nearbyGameLabel}
                     </button>
                   )}
-                  {viewMode === 'island' &&
-                    nearbyBackdoorZone &&
-                    !hud.ridingFerrisWheel &&
-                    !hud.nearFerrisWheel &&
-                    !nearbyGame && (
-                      <button
-                        type="button"
-                        data-testid={`btn-backdoor-zone-${nearbyBackdoorZone}`}
-                        onClick={() => openBackdoorModal(nearbyBackdoorZone)}
-                        className="riso-btn px-3 py-1.5 text-xs font-extrabold"
-                      >
-                        🕹️ Backdoor · {nearbyBackdoorZone === 'grotta' ? 'Grotta' : 'Piazza'}
-                      </button>
-                    )}
+                  {viewMode === 'island' && !hud.droneActive && hud.nearBackdoorGarage && !hud.ridingFerrisWheel && (
+                    <button
+                      type="button"
+                      data-testid="btn-backdoor-garage"
+                      onClick={() => openBackdoorModal('all')}
+                      className="riso-btn-pink px-3.5 py-2 text-xs font-extrabold"
+                    >
+                      🚪 Entra · Porta sul retro
+                    </button>
+                  )}
+                  {viewMode === 'island' && nearbyBackdoorZone && !hud.ridingFerrisWheel && (
+                    <button
+                      type="button"
+                      data-testid={`btn-backdoor-zone-${nearbyBackdoorZone}`}
+                      onClick={() => openBackdoorModal(nearbyBackdoorZone)}
+                      className="riso-btn px-3 py-1.5 text-xs font-extrabold"
+                    >
+                      🚪 Porta sul retro · Grotta
+                    </button>
+                  )}
                   {viewMode === 'museum' && elevatorFloor && (
                     <div
                       data-testid="museum-elevator-floor"
@@ -3521,13 +3551,14 @@ export default function App() {
                       e.currentTarget.blur();
                       openBackdoorModal('all');
                     }}
-                    aria-label="Apri App Backdoor"
+                    aria-label="Apri Porta sul retro (App Backdoor)"
+                    title="Porta sul retro"
                     className="riso-btn w-11 py-0.5 px-0.5 flex flex-col items-center justify-center gap-0 text-[7.5px] font-extrabold leading-tight"
                   >
                     <span className="text-[11px] leading-none" aria-hidden="true">
-                      🕹️
+                      🚪
                     </span>
-                    <span>App</span>
+                    <span>Retro</span>
                   </button>
                 )}
                 <MultiplayerChatBox
@@ -3912,7 +3943,7 @@ export default function App() {
                           🎡 Scendi
                         </button>
                       )}
-                      {!hud.ridingFerrisWheel && hud.nearFerrisWheel && !nearbyGame && (
+                      {!hud.droneActive && !hud.ridingFerrisWheel && hud.nearFerrisWheel && !nearbyGame && (
                         <button
                           type="button"
                           data-testid="btn-enter-ferris"
@@ -3922,7 +3953,7 @@ export default function App() {
                           🎡 Sali Ruota
                         </button>
                       )}
-                      {nearbyGame && nearbyGame.mode === 'modal' && nearbyGame.id !== 'omnichord' && (
+                      {!hud.droneActive && nearbyGame && nearbyGame.mode === 'modal' && nearbyGame.id !== 'omnichord' && (
                         <button
                           type="button"
                           data-testid={`btn-play-${nearbyGame.id}`}
@@ -3932,19 +3963,26 @@ export default function App() {
                           Gioca: {nearbyGameLabel}
                         </button>
                       )}
-                      {nearbyBackdoorZone &&
-                        !hud.ridingFerrisWheel &&
-                        !hud.nearFerrisWheel &&
-                        !nearbyGame && (
-                          <button
-                            type="button"
-                            data-testid={`btn-backdoor-zone-${nearbyBackdoorZone}`}
-                            onClick={() => openBackdoorModal(nearbyBackdoorZone)}
-                            className="riso-btn px-2.5 py-1 text-xs font-extrabold"
-                          >
-                            🕹️ {nearbyBackdoorZone === 'grotta' ? 'Grotta' : 'Piazza'}
-                          </button>
-                        )}
+                      {!hud.droneActive && hud.nearBackdoorGarage && !hud.ridingFerrisWheel && (
+                        <button
+                          type="button"
+                          data-testid="btn-backdoor-garage"
+                          onClick={() => openBackdoorModal('all')}
+                          className="riso-btn-pink px-3 py-1.5 text-xs font-extrabold"
+                        >
+                          🚪 Entra
+                        </button>
+                      )}
+                      {nearbyBackdoorZone && !hud.ridingFerrisWheel && (
+                        <button
+                          type="button"
+                          data-testid={`btn-backdoor-zone-${nearbyBackdoorZone}`}
+                          onClick={() => openBackdoorModal(nearbyBackdoorZone)}
+                          className="riso-btn px-2.5 py-1 text-xs font-extrabold"
+                        >
+                          🚪 Grotta
+                        </button>
+                      )}
                       {activeIslandDriveMode === 'pedals_gyro' && (
                         <div className="flex items-center gap-1.5">
                           <button
@@ -4142,12 +4180,20 @@ export default function App() {
         />
       )}
 
-      {activeModal === 'backdoor' && hasBackdoorApps && (
+      {activeModal === 'backdoor' && (
         <BackdoorModal
           themeStyle={themeStyle}
           apps={config.appsList}
           initialZoneFilter={backdoorZoneFilter}
           onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {viewMode === 'island' && started && hud.droneActive && !activeModal && (
+        <DroneHudControls
+          themeStyle={themeStyle}
+          onDroneInput={(climb, turn) => engineRef.current?.setDroneInput(climb, turn)}
+          onExit={() => engineRef.current?.exitDroneMode()}
         />
       )}
 
@@ -4160,6 +4206,7 @@ export default function App() {
           crystals={crystals}
           onAirliftTo={(x, z, yaw) => engineRef.current?.summonHelicopterAirlift(x, z, yaw)}
           onOpenBackdoor={(zone) => openBackdoorModal(zone)}
+          onEnterDrone={() => engineRef.current?.enterDroneMode()}
           onClose={() => setActiveModal(null)}
         />
       )}

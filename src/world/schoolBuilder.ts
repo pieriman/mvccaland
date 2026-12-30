@@ -188,15 +188,110 @@ export function buildSchoolComplex(
   addInkEdges(entryWing);
   group.add(entryWing);
 
-  // Courtyard inner greenery (4 soft multi-sphere trees, NO ink edges!)
-  const courtyardOffsets: [number, number][] = [
-    [-4, -4],
-    [4, -3],
-    [-3, 4],
-    [4, 4],
+  // Monumental Cedar of Lebanon ("Cedro del Libano") centered in the school cloister courtyard:
+  // rises well above the 10.9m terracotta roof so its iconic broad layered evergreen canopy emerges cleanly from above!
+  const cedarGroup = new THREE.Group();
+  cedarGroup.name = 'school_courtyard_cedar';
+  cedarGroup.position.set(baseX, baseY, baseZ);
+
+  const cedarTrunkMat = new THREE.MeshStandardMaterial({
+    color: 0x5c3e2a,
+    roughness: 0.94,
+  });
+  const cedarDarkMat = new THREE.MeshStandardMaterial({
+    color: 0x1e4d36,
+    roughness: 0.88,
+  });
+  const cedarMidMat = new THREE.MeshStandardMaterial({
+    color: 0x2a6646,
+    roughness: 0.84,
+  });
+  const cedarLightMat = new THREE.MeshStandardMaterial({
+    color: 0x3b7d54,
+    roughness: 0.82,
+  });
+
+  // Main sturdy furrowed trunk climbing from courtyard floor up through the roof line
+  const trunkH = 13.6;
+  const cedarTrunk = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.46, 1.38, trunkH, 10),
+    cedarTrunkMat
+  );
+  cedarTrunk.position.y = trunkH * 0.5;
+  cedarTrunk.castShadow = !isSoftwareGl;
+  cedarGroup.add(cedarTrunk);
+
+  // Primary boughs fanning gently upward above the terracotta roof
+  const boughSpecs: { y: number; ang: number; len: number; r: number }[] = [
+    { y: 10.6, ang: 0.25, len: 4.3, r: 0.25 },
+    { y: 10.9, ang: 1.85, len: 4.6, r: 0.25 },
+    { y: 11.3, ang: 3.45, len: 4.4, r: 0.24 },
+    { y: 11.6, ang: 5.05, len: 4.0, r: 0.23 },
+    { y: 12.6, ang: 1.05, len: 3.2, r: 0.19 },
+    { y: 12.9, ang: 4.15, len: 3.0, r: 0.19 },
   ];
-  for (const [cx, cz] of courtyardOffsets) {
-    const t = buildSoftTree(1.05);
+  for (const b of boughSpecs) {
+    const bMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(b.r * 0.48, b.r, b.len, 7),
+      cedarTrunkMat
+    );
+    bMesh.position.set(
+      Math.cos(b.ang) * b.len * 0.42,
+      b.y + 0.55,
+      Math.sin(b.ang) * b.len * 0.42
+    );
+    bMesh.rotation.z = Math.PI / 2 - 0.22;
+    bMesh.rotation.y = -b.ang;
+    cedarGroup.add(bMesh);
+  }
+
+  // Tapered tiered evergreen foliage plates emerging above the roof (wing roof top = 10.9m)
+  const addCedarPad = (
+    px: number,
+    py: number,
+    pz: number,
+    rx: number,
+    ry: number,
+    rz: number,
+    mat: THREE.Material
+  ) => {
+    const geo = new THREE.SphereGeometry(1, 14, 9);
+    const pad = new THREE.Mesh(geo, mat);
+    pad.position.set(px, py, pz);
+    pad.scale.set(rx, ry, rz);
+    pad.castShadow = !isSoftwareGl;
+    cedarGroup.add(pad);
+  };
+
+  // Lower tier (narrower & more graceful above the courtyard)
+  addCedarPad(0, 11.7, 0, 6.2, 1.05, 5.9, cedarDarkMat);
+  addCedarPad(3.8, 11.9, 1.3, 3.4, 0.85, 3.1, cedarMidMat);
+  addCedarPad(-3.6, 12.0, -1.2, 3.5, 0.88, 3.2, cedarDarkMat);
+  addCedarPad(1.2, 12.2, -3.7, 3.2, 0.82, 3.0, cedarMidMat);
+  addCedarPad(-1.4, 12.1, 3.8, 3.4, 0.84, 3.0, cedarDarkMat);
+
+  // Mid tabular tier
+  addCedarPad(0.3, 13.4, -0.2, 4.9, 1.0, 4.6, cedarMidMat);
+  addCedarPad(-2.9, 13.6, 1.6, 2.9, 0.78, 2.7, cedarLightMat);
+  addCedarPad(3.0, 13.5, -1.4, 2.8, 0.76, 2.6, cedarLightMat);
+
+  // Upper tapered crown peaking proudly over the school silhouette (~15.0–17.2m)
+  addCedarPad(-0.15, 14.9, 0.15, 3.4, 0.92, 3.2, cedarMidMat);
+  addCedarPad(1.1, 15.2, 0.9, 2.2, 0.74, 2.1, cedarLightMat);
+  addCedarPad(-1.1, 15.3, -0.8, 2.3, 0.72, 2.1, cedarLightMat);
+  addCedarPad(0, 16.0, 0, 2.2, 0.85, 2.0, cedarLightMat);
+  addCedarPad(0, 17.0, 0, 1.25, 0.95, 1.15, cedarLightMat);
+
+  group.add(cedarGroup);
+
+  const cedarCollider = new CANNON.Body({ mass: 0, type: CANNON.Body.STATIC });
+  cedarCollider.addShape(new CANNON.Cylinder(1.25, 1.4, 6.0, 8));
+  cedarCollider.position.set(baseX, baseY + 3.0, baseZ);
+  colliders.push(cedarCollider);
+
+  // 2 small courtyard bushes tucked beside the cedar base
+  for (const [cx, cz] of [[-4.8, -4.4], [4.6, 4.2]] as [number, number][]) {
+    const t = buildSoftTree(0.75);
     t.position.set(baseX + cx, baseY, baseZ + cz);
     group.add(t);
   }

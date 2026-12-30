@@ -25,6 +25,37 @@ export const PARKING_POS: Point2D = { x: -30, z: -46 };
 export const LUNA_PARK_POS: Point2D = { x: 102, z: 98 };
 export const RISO_ZONE_POS: Point2D = { x: -116, z: 14 };
 export const PIANO_ZONE_POS: Point2D = { x: -58, z: 106 };
+export const BACKDOOR_LOT = {
+  xMin: 150.5,
+  xMax: 218.5,
+  zMin: -100,
+  zMax: -44,
+  centerX: 184.5,
+  centerZ: -72,
+  widthX: 68,
+  depthZ: 56,
+  surfaceY: 2.95,
+  gateZ: -72,
+  gateHalfWidth: 5.2,
+} as const;
+export const BACKDOOR_GARAGE_POS: Point2D = { x: 197.5, z: -72 };
+
+export function isInsideBackdoorLot(x: number, z: number, margin = 0): boolean {
+  return (
+    x >= BACKDOOR_LOT.xMin - margin &&
+    x <= BACKDOOR_LOT.xMax + margin &&
+    z >= BACKDOOR_LOT.zMin - margin &&
+    z <= BACKDOOR_LOT.zMax + margin
+  );
+}
+
+export function isOnBackdoorDriveway(x: number, z: number, margin = 0): boolean {
+  return (
+    x >= 142.5 - margin &&
+    x <= BACKDOOR_LOT.xMin + 1.5 + margin &&
+    Math.abs(z - BACKDOOR_LOT.gateZ) <= BACKDOOR_LOT.gateHalfWidth + margin
+  );
+}
 
 export const TUNNEL_FLOOR_Y = 2.4;
 export const TUNNEL_CEILING_Y = 7.4;
@@ -106,7 +137,6 @@ export const ROUNDABOUTS: { x: number; z: number; radius: number }[] = [
   { x: 102, z: 98, radius: 9.0 }, // Luna Park Plaza Terminal
   { x: -146, z: 16, radius: 9.5 }, // West Coastal Junction (coastal_ring + risograph_branch)
   { x: -72, z: 16, radius: 7.5 }, // South-West Valley Risograph Junction (valley_ring + risograph_branch)
-  { x: -64, z: 136, radius: 7.5 }, // South Coastal Piano Junction (coastal_ring + piano_branch)
   { x: -46, z: 42, radius: 8.0 }, // South-West Valley Piano & Via delle Fontanelle Base
   { x: -72, z: -46, radius: 8.5 }, // West Tunnel Portal Junction (valley_ring + tunnel_ew)
   { x: 60, z: -46, radius: 9.0 }, // East Tunnel Portal & Pond Blvd Junction (valley_ring + pond_boulevard + tunnel_ew)
@@ -256,9 +286,9 @@ export const ROAD_PATHS: { id: string; width: number; closed: boolean; points: P
     width: 6.4,
     closed: false,
     points: [
-      { x: -64, z: 136 },
-      { x: -58, z: 106 },
       { x: -46, z: 42 },
+      { x: -34, z: 72 },
+      { x: -24, z: 108 },
     ],
   },
   {
@@ -462,7 +492,11 @@ export function roadSurfaceHeightAt(x: number, z: number): number {
 const FONTANELLE_SAMPLES =
   SAMPLED_ROADS.find((r) => r.id === 'fontanelle')?.samples ?? [];
 
-export function distanceToRoadNetwork(x: number, z: number): { dist: number; width: number } {
+export function distanceToRoadNetwork(
+  x: number,
+  z: number,
+  includeDirt = true
+): { dist: number; width: number } {
   let minDist = Infinity;
   let bestWidth = 6.5;
 
@@ -475,6 +509,7 @@ export function distanceToRoadNetwork(x: number, z: number): { dist: number; wid
   }
 
   for (const road of SAMPLED_ROADS) {
+    if (!includeDirt && road.id === 'pond_boulevard') continue;
     const pts = road.samples;
     const n = road.closed ? pts.length : pts.length - 1;
     for (let i = 0; i < n; i++) {
@@ -620,9 +655,20 @@ export function groundHeightAt(x: number, z: number): number {
 
   // Flatten Piano / Omnichord Zone (South-West)
   const dPiano = Math.hypot(x - PIANO_ZONE_POS.x, z - PIANO_ZONE_POS.z);
-  if (dPiano < 24) {
-    const w = 1 - smoothstep(14, 24, dPiano);
+  if (dPiano < 36) {
+    const w = 1 - smoothstep(23, 36, dPiano);
     h = lerp(h, 2.35, w);
+  }
+
+  // Smoothly flatten the land-side approach of the rectangular Backdoor lot (sea-side supported by seawall slab)
+  if (x >= BACKDOOR_LOT.xMin - 8 && x <= BACKDOOR_LOT.xMax + 4 && z >= BACKDOOR_LOT.zMin - 8 && z <= BACKDOOR_LOT.zMax + 8) {
+    const dxLot = Math.max(0, BACKDOOR_LOT.xMin - x, x - BACKDOOR_LOT.xMax);
+    const dzLot = Math.max(0, BACKDOOR_LOT.zMin - z, z - BACKDOOR_LOT.zMax);
+    const lotEdgeDist = Math.hypot(dxLot, dzLot);
+    if (lotEdgeDist < 8) {
+      const lw = 1 - smoothstep(0.5, 8, lotEdgeDist);
+      h = lerp(h, BACKDOOR_LOT.surfaceY - 0.08, lw);
+    }
   }
 
   // Flatten Roundabout pads
@@ -773,6 +819,12 @@ export function isPointInWater(x: number, z: number, y?: number): boolean {
   if (br.onBridge && (y === undefined || y >= WATER_LEVEL + 0.5)) {
     return false;
   }
+  if (
+    (isInsideBackdoorLot(x, z, 0.25) || isOnBackdoorDriveway(x, z, 0.25)) &&
+    (y === undefined || y >= BACKDOOR_LOT.surfaceY - 1.5)
+  ) {
+    return false;
+  }
   // Waterproof Go-Kart underground acceleration underpass stays 100% dry even below y = 0!
   if (
     Math.abs(x - GOKART_UNDERPASS.x) <= GOKART_UNDERPASS.halfWidth + 0.8 &&
@@ -787,6 +839,9 @@ export function isPointInWater(x: number, z: number, y?: number): boolean {
 
 export function getSurfaceType(x: number, z: number): SurfaceType {
   if (bridgeDeckInfoAt(x, z).onBridge) return 'road';
+  if (isInsideBackdoorLot(x, z, 0.15) || isOnBackdoorDriveway(x, z, 0.15)) {
+    return 'parking';
+  }
   if (isPointInPond(x, z)) return 'pond';
   const h = groundHeightAt(x, z);
   if (h < WATER_LEVEL - 0.1) return 'water';
@@ -801,7 +856,8 @@ export function getSurfaceType(x: number, z: number): SurfaceType {
     if (isInGokartRunoffSand(x, z)) return 'sand';
   }
 
-  const { dist } = distanceToRoadNetwork(x, z);
+  // Exclude dirt pond_boulevard so it uses the 50 km/h off-road speed cap
+  const { dist } = distanceToRoadNetwork(x, z, false);
   if (dist <= 0.1) return 'road';
 
   if (h < 0.95) return 'sand';
@@ -899,7 +955,8 @@ export function isTreeLocationClear(x: number, z: number): boolean {
   if (Math.hypot(x + 30, z + 46) < 20) return false;
   if (Math.hypot(x - LUNA_PARK_POS.x, z - LUNA_PARK_POS.z) < 34) return false;
   if (Math.hypot(x - RISO_ZONE_POS.x, z - RISO_ZONE_POS.z) < 28) return false;
-  if (Math.hypot(x - PIANO_ZONE_POS.x, z - PIANO_ZONE_POS.z) < 24) return false;
+  if (Math.hypot(x - PIANO_ZONE_POS.x, z - PIANO_ZONE_POS.z) < 26) return false;
+  if (isInsideBackdoorLot(x, z, 4.5) || isOnBackdoorDriveway(x, z, 3.0)) return false;
   if (isInsideFootballPitch(x, z, 6.0)) return false;
   if (z < -158 && distanceToGokartTrack(x, z).dist < 9.5) return false;
   if (Math.abs(x - 24) < 24 && Math.abs(z + 182) < 24) return false;
@@ -913,8 +970,9 @@ export function isPoleOutsideRoads(x: number, z: number, outerEdgeMargin = 1.8):
   if (isPointInWater(x, z)) return false;
   const br = bridgeDeckInfoAt(x, z);
   if (br.onBridge || br.edgeDist < outerEdgeMargin) return false;
-  if (distanceToRoadNetwork(x, z).dist < outerEdgeMargin) return false;
+  if (distanceToRoadNetwork(x, z, true).dist < outerEdgeMargin) return false;
   if (distanceToGokartTrack(x, z).dist < 6.0) return false;
+  if (isInsideBackdoorLot(x, z, 3.5) || isOnBackdoorDriveway(x, z, 2.2)) return false;
   if (isInsideFootballPitch(x, z, 4.5)) return false;
   if (tunnelCorridorMask(x, z) > 0.01) return false;
   if (isNearTunnelExit(x, z, 6.5)) return false;

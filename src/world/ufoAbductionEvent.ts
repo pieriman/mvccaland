@@ -469,7 +469,9 @@ export class UfoAbductionController {
     return (
       this.phase === 'abduct_descend' ||
       this.phase === 'abduct_lift' ||
-      this.phase === 'abduct_depart'
+      this.phase === 'abduct_depart' ||
+      this.phase === 'return_descend' ||
+      this.phase === 'return_depart'
     );
   }
 
@@ -483,17 +485,17 @@ export class UfoAbductionController {
   }
 
   public getCameraTarget(carPos: { x: number; y: number; z: number }): PanoramicCameraTarget {
-    const liftProgress =
-      this.phase === 'abduct_lift'
-        ? Math.min(1, this.phaseTimer / UFO_LIFT_DURATION_S)
-        : this.phase === 'abduct_depart'
-          ? 1
-          : 0;
-    const cowY =
-      this.anchorGroundY +
-      (this.phase === 'abduct_lift'
-        ? computeHeavyAbductionLift(liftProgress, this.hoverHeight - 1.0).height
-        : 0);
+    let cowY = this.anchorGroundY;
+    if (this.phase === 'abduct_lift') {
+      const liftProgress = Math.min(1, this.phaseTimer / UFO_LIFT_DURATION_S);
+      cowY = this.anchorGroundY + computeHeavyAbductionLift(liftProgress, this.hoverHeight - 1.0).height;
+    } else if (this.phase === 'abduct_depart') {
+      cowY = this.anchorGroundY + computeHeavyAbductionLift(1, this.hoverHeight - 1.0).height;
+    } else if (this.phase === 'return_descend') {
+      const p = Math.min(1, this.phaseTimer / UFO_RETURN_DROP_DURATION_S);
+      const dropP = p >= 0.3 ? Math.min(1, (p - 0.3) / 0.65) : 0;
+      cowY = this.anchorGroundY + (1 - dropP) * (this.hoverHeight - 1.2);
+    }
     return computeUfoPanoramicCameraTarget(
       carPos,
       { x: this.anchorX, y: cowY, z: this.anchorZ },
@@ -659,10 +661,43 @@ export class UfoAbductionController {
 
     if (this.phase === 'wait_return') {
       if (this.phaseTimer >= this.returnWaitDuration) {
+        // Always drop the mutated cow near the player's current car location!
+        const dropAngle = this.rng() * Math.PI * 2;
+        const dropDist = 11.5 + this.rng() * 4.5;
+        let nextX = ctx.carX + Math.cos(dropAngle) * dropDist;
+        let nextZ = ctx.carZ + Math.sin(dropAngle) * dropDist;
+        let nextY = this.hooks.getGroundY(nextX, nextZ);
+        // Probe a few radial candidates if the chosen spot happens to sit over deep water
+        if (nextY < 0.25) {
+          for (let attempt = 1; attempt <= 6; attempt++) {
+            const ang = dropAngle + (attempt * Math.PI) / 3;
+            const cx = ctx.carX + Math.cos(ang) * dropDist;
+            const cz = ctx.carZ + Math.sin(ang) * dropDist;
+            const cy = this.hooks.getGroundY(cx, cz);
+            if (cy >= 0.25) {
+              nextX = cx;
+              nextZ = cz;
+              nextY = cy;
+              break;
+            }
+          }
+          if (nextY < 0.25) {
+            nextX = ctx.carX;
+            nextZ = ctx.carZ + 8;
+            nextY = Math.max(0.35, ctx.carY);
+          }
+        }
+        this.anchorX = nextX;
+        this.anchorZ = nextZ;
+        this.anchorGroundY = nextY;
+        this.ufoPos = { x: nextX, y: nextY + 52, z: nextZ };
+        this.rig.group.position.set(this.ufoPos.x, this.ufoPos.y, this.ufoPos.z);
+
         // Mutate the cow permanently to Neon Purple (#A020F0) or Neon Orange (#FF5F1F) right before drop
         this.mutatedColor = selectUfoMutationColor(this.rng);
         this.hooks.mutateCowPermanently(this.targetCowIndex, this.mutatedColor);
         this.rig.group.visible = true;
+        this.mooTimer = 0;
         this.hooks.startTheremin('return');
         this.transitionTo('return_descend');
       }

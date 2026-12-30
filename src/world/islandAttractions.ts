@@ -1,5 +1,6 @@
 import { GameId, ThemeStyle } from '../types/config';
 import {
+  BACKDOOR_GARAGE_POS,
   BLOCCO_MONOLITH_POS,
   CRYSTAL_COORDS,
   LUNA_PARK_POS,
@@ -65,6 +66,28 @@ export const ISLAND_ATTRACTIONS: IslandAttraction[] = [
     airliftTarget: { x: LUNA_PARK_POS.x + 18, z: LUNA_PARK_POS.z - 28.2, yaw: 0 },
   },
   {
+    id: 'piazza_giochi',
+    name: 'Piazza dei Giochi',
+    zone: 'Luna Park Sud-Est · Centro',
+    icon: '🎡',
+    shortLabel: 'PIAZZA',
+    color: '#FFB511',
+    category: 'hub',
+    coords: { x: LUNA_PARK_POS.x, z: LUNA_PARK_POS.z },
+    airliftTarget: { x: LUNA_PARK_POS.x + 1.5, z: LUNA_PARK_POS.z + 10.5, yaw: Math.PI },
+  },
+  {
+    id: 'backdoor_garage',
+    name: 'Porta sul retro (Backdoor)',
+    zone: 'Piazzale Est sul Mare · Zona Riservata',
+    icon: '🚪',
+    shortLabel: 'BACKDOOR',
+    color: '#FF48B0',
+    category: 'hub',
+    coords: { x: BACKDOOR_GARAGE_POS.x, z: BACKDOOR_GARAGE_POS.z },
+    airliftTarget: { x: 172, z: -72, yaw: Math.PI / 2 },
+  },
+  {
     id: 'omnichord',
     name: 'Omnichord Gigante & Piano 3D',
     zone: 'Prato Musicale Sud-Ovest',
@@ -74,7 +97,7 @@ export const ISLAND_ATTRACTIONS: IslandAttraction[] = [
     category: 'game',
     gameId: 'omnichord',
     coords: { x: PIANO_ZONE_POS.x, z: PIANO_ZONE_POS.z },
-    airliftTarget: { x: PIANO_ZONE_POS.x + 15.5, z: PIANO_ZONE_POS.z + 4.5, yaw: Math.PI },
+    airliftTarget: { x: -24, z: 108, yaw: -Math.PI / 2 },
   },
   {
     id: 'bowling',

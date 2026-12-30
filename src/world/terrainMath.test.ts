@@ -22,12 +22,15 @@ import {
   PIANO_ZONE_POS,
   BLOCCO_MONOLITH_POS,
   LUNA_PARK_POS,
+  BACKDOOR_GARAGE_POS,
   BRIDGE_PEAK_Y,
   WATER_LEVEL,
   bridgeDeckInfoAt,
   roadSurfaceHeightAt,
+  isTreeLocationClear,
+  isPoleOutsideRoads,
 } from './terrainMath';
-import { GOKART_TRACK_SAMPLES, GOKART_TRACK_Y } from './gokartTrack';
+import { GOKART_TRACK_SAMPLES, GOKART_TRACK_Y, distanceToGokartTrack } from './gokartTrack';
 
 test('school plateau sits accurately at 11.5m', () => {
   const h = groundHeightAt(SCHOOL_POS.x, SCHOOL_POS.z);
@@ -87,6 +90,7 @@ test('all open roads terminate cleanly at roundabouts or hubs with zero orphan d
     ...ROUNDABOUTS.map((r) => ({ x: r.x, z: r.z })),
     { x: PARKING_POS.x, z: -32 }, // Parking lot South entrance
     { x: 0, z: -182 }, // Go-Kart paddock
+    { x: -24, z: 108 }, // Concert amphitheater East arrival turnaround
   ];
   for (const road of ROAD_PATHS) {
     if (road.closed) continue;
@@ -206,5 +210,23 @@ test('BLOCCO CREATIVO monolith sits in the North Sea while its airlift view poin
   const monolithAttr = ISLAND_ATTRACTIONS.find((a) => a.id === 'blocco_monolith')!;
   assert.ok(monolithAttr);
   assert.equal(isPointInWater(monolithAttr.airliftTarget.x, monolithAttr.airliftTarget.z), false);
+});
+
+test('BACKDOOR_GARAGE_POS sits on dry flat East meadow clear of pond, Go-Kart track, trees, and poles', () => {
+  const { x, z } = BACKDOOR_GARAGE_POS;
+  const y = groundHeightAt(x, z);
+  assert.equal(isPointInWater(x, z, y), false);
+  assert.equal(isPointInPond(x, z), false);
+  assert.ok(distanceToGokartTrack(x, z).dist > 25, 'Backdoor garage must stay clear of Go-Kart track');
+  assert.ok(Math.hypot(x - POND_CENTER.x, z - POND_CENTER.z) > 60, 'Backdoor garage must stay clear of pond');
+  assert.equal(isTreeLocationClear(x, z), false, 'Trees must not spawn inside garage lot');
+  assert.equal(isPoleOutsideRoads(x, z), false, 'Light poles must not spawn inside garage lot');
+
+  const piazza = ISLAND_ATTRACTIONS.find((a) => a.id === 'piazza_giochi');
+  const garage = ISLAND_ATTRACTIONS.find((a) => a.id === 'backdoor_garage');
+  assert.ok(piazza, 'Piazza dei Giochi attraction must exist');
+  assert.ok(garage, 'Porta sul retro attraction must exist');
+  assert.equal(isPointInWater(piazza.airliftTarget.x, piazza.airliftTarget.z), false);
+  assert.equal(isPointInWater(garage.airliftTarget.x, garage.airliftTarget.z), false);
 });
 

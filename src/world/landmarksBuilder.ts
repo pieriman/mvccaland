@@ -1399,16 +1399,77 @@ export function buildLandmarksAndProps(
     [98, -364],
     [-98, -364],
   ];
-  const lampCoords = rawLampCoords.filter(([lxPos, lzPos]) => isPoleOutsideRoads(lxPos, lzPos, 1.8));
 
-  lampCoords.forEach(([lxPos, lzPos]) => {
+  // Auto-populate city-density streetlamps along all major paved roads (skipping dirt pond_boulevard)
+  const heroLampCount = rawLampCoords.length;
+  const generatedLamps: [number, number][] = [...rawLampCoords];
+  const hasNearbyLamp = (cx: number, cz: number, minGap = 21) =>
+    generatedLamps.some(([gx, gz]) => Math.hypot(gx - cx, gz - cz) < minGap);
+
+  for (const road of ROAD_PATHS) {
+    if (road.id === 'pond_boulevard') continue;
+    const pts = road.points;
+    const curvePts = pts.map((p) => new THREE.Vector3(p.x, 0, p.z));
+    const curve = new THREE.CatmullRomCurve3(curvePts, road.closed, 'catmullrom', 0.5);
+    const totalLen = curve.getLength();
+    const step = 28;
+    const samples = Math.max(2, Math.floor(totalLen / step));
+    for (let i = 0; i < samples; i++) {
+      const t = i / samples;
+      const p = curve.getPointAt(t);
+      const tan = curve.getTangentAt(t);
+      const nx = -tan.z;
+      const nz = tan.x;
+      const side = i % 2 === 0 ? 1 : -1;
+      const offset = road.width * 0.5 + 2.55;
+      const lxPos = p.x + nx * side * offset;
+      const lzPos = p.z + nz * side * offset;
+      if (hasNearbyLamp(lxPos, lzPos, 21)) continue;
+      if (!isPoleOutsideRoads(lxPos, lzPos, 2.0)) continue;
+      if (Math.abs(lxPos - PIANO_ZONE_POS.x) < 20 && Math.abs(lzPos - PIANO_ZONE_POS.z) < 18) continue;
+      generatedLamps.push([lxPos, lzPos]);
+      if (generatedLamps.length >= 62) break;
+    }
+    if (generatedLamps.length >= 62) break;
+  }
+
+  const lampCoords = generatedLamps.filter(
+    ([lxPos, lzPos]) =>
+      isPoleOutsideRoads(lxPos, lzPos, 1.8) &&
+      !(Math.abs(lxPos - PIANO_ZONE_POS.x) < 17.5 && Math.abs(lzPos - PIANO_ZONE_POS.z) < 11)
+  );
+  // Soft radial-gradient diffused light pool texture (zero hard circle edges!)
+  const softLampCanvas = document.createElement('canvas');
+  softLampCanvas.width = 256;
+  softLampCanvas.height = 256;
+  const slCtx = softLampCanvas.getContext('2d')!;
+  const slGrad = slCtx.createRadialGradient(128, 128, 4, 128, 128, 128);
+  slGrad.addColorStop(0.0, 'rgba(255,255,255,0.88)');
+  slGrad.addColorStop(0.28, 'rgba(255,255,255,0.52)');
+  slGrad.addColorStop(0.58, 'rgba(255,255,255,0.18)');
+  slGrad.addColorStop(0.84, 'rgba(255,255,255,0.04)');
+  slGrad.addColorStop(1.0, 'rgba(255,255,255,0.0)');
+  slCtx.fillStyle = slGrad;
+  slCtx.fillRect(0, 0, 256, 256);
+  const softLampTex = new THREE.CanvasTexture(softLampCanvas);
+  softLampTex.colorSpace = THREE.SRGBColorSpace;
+  softLampTex.needsUpdate = true;
+
+  const lampPoolGeo = new THREE.CircleGeometry(13.2, 24);
+  lampPoolGeo.rotateX(-Math.PI / 2);
+
+  lampCoords.forEach(([lxPos, lzPos], idx) => {
     const lyPos = groundHeightAt(lxPos, lzPos);
     const pivot = new THREE.Group();
     pivot.position.set(lxPos, lyPos, lzPos);
 
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.14, 5.2, 8), inkMat);
-    pole.position.set(0, 2.6, 0);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.14, 5.4, 7), inkMat);
+    pole.position.set(0, 2.7, 0);
     pivot.add(pole);
+
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.12, 0.12), inkMat);
+    arm.position.set(0.35, 5.35, 0);
+    pivot.add(arm);
 
     const bulbMat = new THREE.MeshStandardMaterial({
       color: 0xffe49c,
@@ -1417,15 +1478,53 @@ export function buildLandmarksAndProps(
     });
     streetLampBulbs.push(bulbMat);
 
-    const lantern = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.55, 0.65), bulbMat);
-    lantern.position.set(0, 5.2, 0);
+    const lantern = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.45, 0.65), bulbMat);
+    lantern.position.set(0.68, 5.2, 0);
     addInkEdges(lantern);
     pivot.add(lantern);
 
-    const pt = new THREE.PointLight(0xffd07a, 0, 30, 1.5);
-    pt.position.set(0, 4.9, 0);
-    pivot.add(pt);
-    streetLampLights.push(pt);
+    // Wide diffused radial-gradient ground illumination pool (zero extra PointLight cost!)
+    const poolMat = new THREE.MeshBasicMaterial({
+      map: softLampTex,
+      color: 0xffda80,
+      transparent: true,
+      opacity: 0.0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
+    });
+    const pool = new THREE.Mesh(lampPoolGeo, poolMat);
+    pool.position.set(0.68, 0.18, 0);
+    pool.userData.isLampPool = true;
+    pool.raycast = () => {};
+    pivot.add(pool);
+
+    // Soft atmospheric diffused halo glowing around the lamp lantern head itself
+    const haloMat = new THREE.SpriteMaterial({
+      map: softLampTex,
+      color: 0xffd87a,
+      transparent: true,
+      opacity: 0.0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const halo = new THREE.Sprite(haloMat);
+    halo.position.set(0.68, 5.18, 0);
+    halo.scale.set(6.4, 6.4, 1);
+    halo.userData.isLampHalo = true;
+    halo.raycast = () => {};
+    pivot.add(halo);
+
+    // Keep real dynamic PointLights capped strictly at the 12 hero lamps so mobile FPS stays fast!
+    let pt: THREE.PointLight | undefined;
+    if (idx < heroLampCount) {
+      pt = new THREE.PointLight(0xffd07a, 0, 56, 1.15);
+      pt.position.set(0.68, 4.9, 0);
+      pivot.add(pt);
+      streetLampLights.push(pt);
+    }
 
     group.add(pivot);
 

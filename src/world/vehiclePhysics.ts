@@ -200,12 +200,15 @@ export interface SpeedCapQuery {
 
 /**
  * Resolves the effective top speed (km/h) enforcing:
- *  - Island / normal roads & meadows: 75 km/h smart speed limiter (no 20 km/h bogging on normal grass!)
+ *  - Island paved roads & parking: 75 km/h smart speed limiter
+ *  - Everything NOT a road (grass, wheat, sand, dirt pond loop): strict 50 km/h off-road cap
  *  - Go-Kart circuit asphalt: uncapped 130 km/h (full electric power!)
  *  - Go-Kart runoff sand/grass strictly within 25m outside track edge: heavy bogging down to 21–24 km/h
- *  - Meadows > 25m outside Go-Kart edges (e.g. far infield approaching underpass): normal 75 km/h cruising
+ *  - Meadows > 25m outside Go-Kart edges (e.g. far infield approaching underpass): 50 km/h off-road cap
  *  - Go-Kart center underground boost underpass & beach launch ramp: 168 km/h launch runway
  */
+export const ISLAND_OFFROAD_MAX_KMH = 50;
+
 export function resolveVehicleMaxSpeedKmh({
   inGokartZone,
   inUnderpass,
@@ -245,11 +248,10 @@ export function resolveVehicleMaxSpeedKmh({
     } else if (surface === 'water' || surface === 'pond') {
       resolved = { maxKmh: 18, limiterActive: false, isBogged: true };
     } else if (isOffAsphalt && !withinRunoffBand) {
-      // Far open infield / meadow (> 25m from track edges): normal island meadow speed (no slow bog!)
-      const farMult = surface === 'sand' ? 0.82 : 1.0;
+      // Far open infield / meadow (> 25m from track edges): strict 50 km/h off-road cap
       resolved = {
-        maxKmh: ISLAND_LIMITER_SPEED_KMH * scale * farMult * turboMult,
-        limiterActive: false,
+        maxKmh: ISLAND_OFFROAD_MAX_KMH,
+        limiterActive: true,
         isBogged: false,
       };
     } else {
@@ -260,14 +262,27 @@ export function resolveVehicleMaxSpeedKmh({
       };
     }
   } else {
-    // Normal island driving: full 75 km/h on roads AND normal grass/wheat meadows (zero 20 km/h bog!)
-    const islandOffroadMult =
-      surface === 'sand' ? 0.82 : surface === 'water' || surface === 'pond' ? 0.45 : 1.0;
-    resolved = {
-      maxKmh: ISLAND_LIMITER_SPEED_KMH * scale * islandOffroadMult * turboMult,
-      limiterActive: true,
-      isBogged: false,
-    };
+    // Normal island driving: 75 km/h on paved roads/parking; strict 50 km/h cap on everything non-road!
+    const isRoadOrParking = surface === 'road' || surface === 'parking';
+    if (surface === 'water' || surface === 'pond') {
+      resolved = {
+        maxKmh: 18,
+        limiterActive: true,
+        isBogged: true,
+      };
+    } else if (isRoadOrParking) {
+      resolved = {
+        maxKmh: ISLAND_LIMITER_SPEED_KMH * scale * turboMult,
+        limiterActive: true,
+        isBogged: false,
+      };
+    } else {
+      resolved = {
+        maxKmh: ISLAND_OFFROAD_MAX_KMH,
+        limiterActive: true,
+        isBogged: false,
+      };
+    }
   }
 
   if (bollardPenaltyActive && resolved.maxKmh > BOLLARD_PENALTY_MAX_KMH) {
@@ -433,12 +448,11 @@ export function clampVerticalVelocitySpike(velY: number, onRamp: boolean): numbe
 }
 
 export const STREET_LAMP_COLORS: readonly number[] = [
-  0xff1e8a, // Saturated Hot Magenta
-  0x00a6ff, // Saturated Electric Cyan-Blue
-  0xffb800, // Saturated Golden Yellow
-  0x00e65b, // Saturated Neon Emerald
-  0x9b26ff, // Saturated Deep Violet
-  0xff3b1f, // Saturated Crimson Red
+  0xff2d2d, // Rosso
+  0xff2ec4, // Fucsia
+  0xff8a1a, // Arancio
+  0x22e066, // Verde
+  0x38c0ff, // Azzurro
 ];
 
 /**
