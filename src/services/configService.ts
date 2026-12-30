@@ -1,4 +1,6 @@
 import {
+  BackdoorApp,
+  BackdoorAppZone,
   GameId,
   GarageConfig,
   GhigliottinaRound,
@@ -266,18 +268,30 @@ export function parseRuotaPhrases(raw: unknown): RuotaPhrase[] {
 
   for (const entry of entries) {
     if (typeof entry === 'string') {
-      if (entry.includes('|')) {
-        const [cat, phr] = entry.split('|').map((s) => s.trim());
+      const trimmed = entry.trim();
+      if (trimmed.includes('|')) {
+        const [cat, ...rest] = trimmed.split('|');
+        const phr = rest.join('|').trim();
+        if (phr) {
+          out.push({
+            category: (cat.trim() || 'MANIFESTO MVCCA').toUpperCase(),
+            phrase: phr.toUpperCase(),
+          });
+        }
+      } else if (trimmed.includes(':')) {
+        const colonIdx = trimmed.indexOf(':');
+        const cat = trimmed.slice(0, colonIdx).trim();
+        const phr = trimmed.slice(colonIdx + 1).trim();
         if (phr) {
           out.push({
             category: (cat || 'MANIFESTO MVCCA').toUpperCase(),
             phrase: phr.toUpperCase(),
           });
         }
-      } else if (entry.trim().length > 2) {
+      } else if (trimmed.length > 2) {
         out.push({
           category: 'MANIFESTO MVCCA',
-          phrase: entry.trim().toUpperCase(),
+          phrase: trimmed.toUpperCase(),
         });
       }
     } else if (entry && typeof entry === 'object') {
@@ -295,6 +309,162 @@ export function parseRuotaPhrases(raw: unknown): RuotaPhrase[] {
   return out.length > 0 ? out : DEFAULT_CONFIG.ruotaPhrases;
 }
 
+function parseWpBoolean(val: unknown, fallback: boolean): boolean {
+  if (typeof val === 'boolean') return val;
+  if (typeof val === 'number') return val !== 0;
+  if (typeof val === 'string') {
+    const norm = val.trim().toLowerCase();
+    if (norm === '1' || norm === 'true' || norm === 'yes' || norm === 'si' || norm === 'sì') {
+      return true;
+    }
+    if (norm === '0' || norm === 'false' || norm === 'no' || norm === '') {
+      return false;
+    }
+  }
+  return fallback;
+}
+
+function parseMultilineList(raw: unknown): string[] {
+  if (Array.isArray(raw)) {
+    return raw
+      .map((item) => (typeof item === 'string' ? item.trim() : ''))
+      .filter((s) => s.length > 0);
+  }
+  if (typeof raw === 'string') {
+    return raw
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0);
+  }
+  return [];
+}
+
+function sanitizeExternalUrl(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const normalized = trimmed.startsWith('//') ? `https:${trimmed}` : trimmed;
+  try {
+    const parsed = new URL(normalized, MVCCA_BASE_URL);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
+function normalizeBackdoorZone(raw: unknown): BackdoorAppZone {
+  if (typeof raw !== 'string') return 'piazza';
+  const z = raw.trim().toLowerCase();
+  if (z === 'grotta' || z === 'tunnel' || z === 'cave') return 'grotta';
+  if (z === 'nessuna' || z === 'none' || z === 'nascosta' || z === 'hidden') return 'nessuna';
+  return 'piazza';
+}
+
+function normalizeAuthorsList(raw: unknown): string[] {
+  if (Array.isArray(raw)) {
+    return raw
+      .map((a) => {
+        if (typeof a === 'string') return a.trim();
+        if (a && typeof a === 'object' && 'name' in a) {
+          return String((a as { name: unknown }).name ?? '').trim();
+        }
+        return '';
+      })
+      .filter(Boolean);
+  }
+  if (typeof raw === 'string' && raw.trim().length > 0) {
+    return raw
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+  return [];
+}
+
+export function parseBackdoorApps(rawAppsList: unknown, rawExternalApps: unknown): BackdoorApp[] {
+  // Primary source: structured apps_list array from WordPress Backdoor CPT
+  if (Array.isArray(rawAppsList) && rawAppsList.length > 0) {
+    const out: BackdoorApp[] = [];
+    rawAppsList.forEach((entry, idx) => {
+      if (!entry || typeof entry !== 'object') return;
+      const obj = entry as Record<string, unknown>;
+      const zone = normalizeBackdoorZone(obj.zone);
+      if (zone === 'nessuna') return;
+
+      const title = typeof obj.title === 'string' ? obj.title.trim() : '';
+      const url = sanitizeExternalUrl(obj.url);
+      const pageUrl = sanitizeExternalUrl(obj.pageUrl ?? obj.page_url);
+      if (!title || (!pageUrl && !url)) return;
+
+      const idRaw = obj.id ?? `backdoor-${idx + 1}`;
+      out.push({
+        id: String(idRaw).trim() || `backdoor-${idx + 1}`,
+        title,
+        url,
+        pageUrl,
+        desc: typeof obj.desc === 'string' ? obj.desc.trim() : '',
+        emoji:
+          typeof obj.emoji === 'string' && obj.emoji.trim().length > 0
+            ? obj.emoji.trim()
+            : '🕹️',
+        zone,
+        inMuseo3d: parseWpBoolean(obj.inMuseo3d ?? obj.in_museo_3d, false),
+        authors: normalizeAuthorsList(obj.authors),
+        image: sanitizeExternalUrl(obj.image),
+      });
+    });
+    return out;
+  }
+
+  // Fallback source: legacy multiline external_apps string "Titolo | URL | Descrizione | Emoji | piazza/grotta"
+  const lines = parseMultilineList(rawExternalApps);
+  const out: BackdoorApp[] = [];
+  lines.forEach((line, idx) => {
+    const parts = line.split('|').map((s) => s.trim());
+    const title = parts[0] || '';
+    const url = sanitizeExternalUrl(parts[1]);
+    const desc = parts[2] || '';
+    const emoji = parts[3] || '🕹️';
+    const zone = normalizeBackdoorZone(parts[4]);
+    if (!title || !url || zone === 'nessuna') return;
+    out.push({
+      id: `ext-${idx + 1}`,
+      title,
+      url,
+      pageUrl: url,
+      desc,
+      emoji,
+      zone,
+      inMuseo3d: false,
+      authors: [],
+      image: '',
+    });
+  });
+  return out;
+}
+
+export function mapWordpressDriveSpeed(raw: Record<string, unknown>): number {
+  if (typeof raw.driveSpeed === 'number' && raw.driveSpeed > 0.3 && raw.driveSpeed <= 2.5) {
+    return raw.driveSpeed;
+  }
+  const wpRaw = raw.drive_speed ?? raw.driveSpeed;
+  const n =
+    typeof wpRaw === 'number'
+      ? wpRaw
+      : typeof wpRaw === 'string' && wpRaw.trim().length > 0
+        ? Number(wpRaw.trim())
+        : NaN;
+  if (!Number.isFinite(n) || n <= 0) return DEFAULT_CONFIG.driveSpeed;
+  // Already a direct multiplier (0.3 .. 2.5)
+  if (n > 0.3 && n <= 2.5) return Math.round(n * 100) / 100;
+  // WordPress slider scale centered on 13 -> 1.0x multiplier
+  const scaled = Math.max(0.5, Math.min(2.2, n / 13));
+  return Math.round(scaled * 100) / 100;
+}
+
 export const DEFAULT_CONFIG: MvccaConfig = {
   gamesEnabled: {
     bowling: true,
@@ -310,7 +480,7 @@ export const DEFAULT_CONFIG: MvccaConfig = {
   trailsEnabled: true,
   timeMode: 'auto',
   defaultTheme: 'riso',
-  museumInkUrl: `${MVCCA_BASE_URL}/museo/`,
+  museumInkUrl: `${MVCCA_BASE_URL}/museo-3d/`,
   museumRallyUrl: '',
   startCoins: 50,
   rewardsList: DEFAULT_REWARDS_LIST,
@@ -379,6 +549,7 @@ export const DEFAULT_CONFIG: MvccaConfig = {
     'IIS VALDICHIANA · LABORATORIO ALL ULTIMO PIANO',
   ],
   logoUrl: '',
+  appsList: [],
 };
 
 // Monthly average sunrise/sunset minutes from midnight (Chiusi, Siena, 43°N local Italy CET/CEST)
@@ -416,7 +587,28 @@ export function resolveTimeModeFromClock(hour: number): TimeMode {
 
 export function parseMvccaConfig(raw: Record<string, unknown>): MvccaConfig {
   const gamesRaw = (raw.games || raw.gamesEnabled || {}) as Partial<Record<GameId, boolean>>;
-  const timeRaw = typeof raw.timeMode === 'string' ? raw.timeMode : 'auto';
+  const gamesEnabled: Record<GameId, boolean> = {
+    ...DEFAULT_CONFIG.gamesEnabled,
+    ...gamesRaw,
+  };
+
+  const wpGameFlagMap: [string, GameId][] = [
+    ['game_bowling', 'bowling'],
+    ['game_barattoli', 'cans'],
+    ['game_ghigliottina', 'ghigliottina'],
+    ['game_ruota', 'ruota'],
+    ['game_slot', 'slot'],
+    ['game_cavalli', 'chianine'],
+    ['game_enigma_a', 'enigma'],
+  ];
+  for (const [wpKey, gameId] of wpGameFlagMap) {
+    if (wpKey in raw && raw[wpKey] !== undefined && raw[wpKey] !== null) {
+      gamesEnabled[gameId] = parseWpBoolean(raw[wpKey], gamesEnabled[gameId]);
+    }
+  }
+
+  const timeCandidate = raw.time_mode ?? raw.timeMode;
+  const timeRaw = typeof timeCandidate === 'string' ? timeCandidate.trim().toLowerCase() : 'auto';
   const validTime: TimeMode | 'auto' =
     timeRaw === 'dawn' || timeRaw === 'day' || timeRaw === 'sunset' || timeRaw === 'night' || timeRaw === 'auto'
       ? timeRaw
@@ -439,20 +631,19 @@ export function parseMvccaConfig(raw: Record<string, unknown>): MvccaConfig {
   const rewardsRaw = raw.rewards_list ?? raw.rewardsList;
   const ghigliottinaRaw = raw.ghigliottina_rounds ?? raw.ghigliottinaRounds;
   const ruotaRaw = raw.ruota_phrases ?? raw.ruotaPhrases;
+  const trailsRaw = raw.ink_trails ?? raw.trailsEnabled;
+  const enigmaCluesParsed = parseMultilineList(raw.enigma_clues ?? raw.enigmaClues);
+  const signsParsed = parseMultilineList(raw.signs_text ?? raw.signs);
 
   const logoRaw = raw.logo_url ?? raw.logoUrl;
 
   return {
-    gamesEnabled: {
-      ...DEFAULT_CONFIG.gamesEnabled,
-      ...gamesRaw,
-    },
-    driveSpeed:
-      typeof raw.driveSpeed === 'number' && raw.driveSpeed > 0.3 && raw.driveSpeed <= 2.5
-        ? raw.driveSpeed
-        : DEFAULT_CONFIG.driveSpeed,
+    gamesEnabled,
+    driveSpeed: mapWordpressDriveSpeed(raw),
     trailsEnabled:
-      typeof raw.trailsEnabled === 'boolean' ? raw.trailsEnabled : DEFAULT_CONFIG.trailsEnabled,
+      trailsRaw !== undefined && trailsRaw !== null
+        ? parseWpBoolean(trailsRaw, DEFAULT_CONFIG.trailsEnabled)
+        : DEFAULT_CONFIG.trailsEnabled,
     timeMode: validTime,
     defaultTheme,
     museumInkUrl:
@@ -464,18 +655,13 @@ export function parseMvccaConfig(raw: Record<string, unknown>): MvccaConfig {
     rewardsList: parseRewardsList(rewardsRaw),
     ghigliottinaRounds: parseGhigliottinaRounds(ghigliottinaRaw),
     ruotaPhrases: parseRuotaPhrases(ruotaRaw),
-    enigmaClues:
-      Array.isArray(raw.enigmaClues) && raw.enigmaClues.length >= 3
-        ? (raw.enigmaClues as string[])
-        : DEFAULT_CONFIG.enigmaClues,
-    signs:
-      Array.isArray(raw.signs) && raw.signs.length > 0
-        ? (raw.signs as string[])
-        : DEFAULT_CONFIG.signs,
+    enigmaClues: enigmaCluesParsed.length >= 3 ? enigmaCluesParsed : DEFAULT_CONFIG.enigmaClues,
+    signs: signsParsed.length > 0 ? signsParsed : DEFAULT_CONFIG.signs,
     logoUrl:
       typeof logoRaw === 'string' && logoRaw.trim().length > 0
         ? logoRaw.trim()
         : DEFAULT_CONFIG.logoUrl,
+    appsList: parseBackdoorApps(raw.apps_list ?? raw.appsList, raw.external_apps ?? raw.externalApps),
   };
 }
 

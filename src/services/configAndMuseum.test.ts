@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MVCCA_BASE_URL, parseMvccaConfig } from './configService';
+import {
+  MVCCA_BASE_URL,
+  parseBackdoorApps,
+  parseMvccaConfig,
+  parseRuotaPhrases,
+} from './configService';
 import { parseMvccaMuseumData, parseWpMuseumData } from './museumService';
 
 test('MVCCA_BASE_URL uses canonical non-redirecting https://www.mvcca.it origin', () => {
@@ -44,8 +49,136 @@ test('parseMvccaConfig extracts theme, urls, logo_url, start_coins, rewards_list
   assert.equal(fallback.defaultTheme, 'riso');
   assert.equal(fallback.startCoins, 50);
   assert.equal(fallback.rewardsList.length, 5);
-  assert.equal(fallback.museumInkUrl, 'https://www.mvcca.it/museo/');
+  assert.equal(fallback.museumInkUrl, 'https://www.mvcca.it/museo-3d/');
   assert.equal(fallback.logoUrl, '');
+  assert.deepEqual(fallback.appsList, []);
+});
+
+test('parseMvccaConfig parses Backdoor apps_list, filters zone nessuna, and falls back to external_apps', () => {
+  const fromAppsList = parseMvccaConfig({
+    apps_list: [
+      {
+        id: 101,
+        title: 'Camera Analogica',
+        url: 'https://www.mvcca.it/apps/camera/',
+        pageUrl: 'https://www.mvcca.it/backdoor/camera-analogica/',
+        desc: 'Simulatore 35mm',
+        emoji: '📷',
+        zone: 'piazza',
+        inMuseo3d: true,
+        authors: ['Classe 5G'],
+        image: 'https://www.mvcca.it/uploads/cam.jpg',
+      },
+      {
+        id: 102,
+        title: 'Esperimento Segreto',
+        url: 'https://www.mvcca.it/apps/segreto/',
+        pageUrl: '',
+        desc: 'Solo nella grotta',
+        emoji: '🕳️',
+        zone: 'grotta',
+        inMuseo3d: 0,
+        authors: '4G',
+        image: '',
+      },
+      {
+        id: 103,
+        title: 'App Nascosta',
+        url: 'https://www.mvcca.it/apps/hidden/',
+        zone: 'nessuna',
+      },
+      {
+        id: 104,
+        title: 'App Non Sicura',
+        url: 'javascript:alert(1)',
+        zone: 'piazza',
+      },
+    ],
+    external_apps: 'Fallback App | https://www.mvcca.it/fallback/ | Non deve vincere | 🎮 | piazza',
+  });
+
+  assert.equal(fromAppsList.appsList.length, 2);
+  assert.equal(fromAppsList.appsList[0].id, '101');
+  assert.equal(
+    fromAppsList.appsList[0].pageUrl,
+    'https://www.mvcca.it/backdoor/camera-analogica/'
+  );
+  assert.equal(fromAppsList.appsList[0].inMuseo3d, true);
+  assert.deepEqual(fromAppsList.appsList[0].authors, ['Classe 5G']);
+  assert.equal(fromAppsList.appsList[1].zone, 'grotta');
+  assert.equal(fromAppsList.appsList[1].pageUrl, '');
+  assert.equal(fromAppsList.appsList[1].url, 'https://www.mvcca.it/apps/segreto/');
+  assert.deepEqual(fromAppsList.appsList[1].authors, ['4G']);
+
+  // Fallback to external_apps multiline when apps_list is absent or empty
+  const fromLegacy = parseBackdoorApps(
+    [],
+    [
+      'Duolingo MVCCA | https://www.mvcca.it/duolingo/ | Ripassa giocando | 🦉 | piazza',
+      'Progetto Grotta | https://www.mvcca.it/grotta/ | Segreto | 🕵️ | grotta',
+      'Esclusa | https://www.mvcca.it/no/ | Nascosta | ❌ | nessuna',
+    ].join('\n')
+  );
+  assert.equal(fromLegacy.length, 2);
+  assert.equal(fromLegacy[0].title, 'Duolingo MVCCA');
+  assert.equal(fromLegacy[0].emoji, '🦉');
+  assert.equal(fromLegacy[0].zone, 'piazza');
+  assert.equal(fromLegacy[1].zone, 'grotta');
+});
+
+test('parseRuotaPhrases supports both pipe | and colon : separators', () => {
+  const phrases = parseRuotaPhrases(
+    [
+      'MOTTO: SI SCRIVE MVCCA SI LEGGE MUU',
+      'REGOLE | IL COMIC SANS: NO GRAZIE',
+      'LAB: PIANO: ULTIMO CORRIDOIO',
+    ].join('\n')
+  );
+  assert.equal(phrases.length, 3);
+  assert.deepEqual(phrases[0], {
+    category: 'MOTTO',
+    phrase: 'SI SCRIVE MVCCA SI LEGGE MUU',
+  });
+  assert.deepEqual(phrases[1], {
+    category: 'REGOLE',
+    phrase: 'IL COMIC SANS: NO GRAZIE',
+  });
+  assert.deepEqual(phrases[2], {
+    category: 'LAB',
+    phrase: 'PIANO: ULTIMO CORRIDOIO',
+  });
+});
+
+test('parseMvccaConfig reads WordPress snake_case flags, drive_speed, ink_trails, time_mode, enigma_clues, and signs_text', () => {
+  const cfg = parseMvccaConfig({
+    drive_speed: '19.5',
+    ink_trails: 0,
+    time_mode: 'night',
+    game_bowling: 0,
+    game_barattoli: '1',
+    game_ghigliottina: 0,
+    game_ruota: 1,
+    game_slot: '0',
+    game_cavalli: 0,
+    game_enigma_a: 1,
+    enigma_clues: 'Indizio 1\r\nIndizio 2\r\nIndizio 3',
+    signs_text: 'Cartello A\r\nCartello B',
+  });
+
+  assert.equal(cfg.driveSpeed, 1.5);
+  assert.equal(cfg.trailsEnabled, false);
+  assert.equal(cfg.timeMode, 'night');
+  assert.equal(cfg.gamesEnabled.bowling, false);
+  assert.equal(cfg.gamesEnabled.cans, true);
+  assert.equal(cfg.gamesEnabled.ghigliottina, false);
+  assert.equal(cfg.gamesEnabled.ruota, true);
+  assert.equal(cfg.gamesEnabled.slot, false);
+  assert.equal(cfg.gamesEnabled.chianine, false);
+  assert.equal(cfg.gamesEnabled.enigma, true);
+  assert.deepEqual(cfg.enigmaClues, ['Indizio 1', 'Indizio 2', 'Indizio 3']);
+  assert.deepEqual(cfg.signs, ['Cartello A', 'Cartello B']);
+
+  assert.equal(parseMvccaConfig({ drive_speed: '13' }).driveSpeed, 1.0);
 });
 
 test('parseWpMuseumData extracts categories, featured images, autori-opera, tags, and acf', () => {

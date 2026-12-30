@@ -53,6 +53,21 @@ export interface RewardItem {
   description?: string;
 }
 
+export type BackdoorAppZone = 'piazza' | 'grotta' | 'nessuna';
+
+export interface BackdoorApp {
+  id: string;
+  title: string;
+  url: string;
+  pageUrl: string;
+  desc: string;
+  emoji: string;
+  zone: BackdoorAppZone;
+  inMuseo3d: boolean;
+  authors: string[];
+  image: string;
+}
+
 export interface MvccaConfig {
   gamesEnabled: Record<GameId, boolean>;
   driveSpeed: number;
@@ -68,6 +83,7 @@ export interface MvccaConfig {
   enigmaClues: string[];
   signs: string[];
   logoUrl: string;
+  appsList: BackdoorApp[];
 }
 
 export interface CrystalState {

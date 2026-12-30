@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { X, Navigation } from 'lucide-react';
+import { ExternalLink, Navigation, X } from 'lucide-react';
 import {
   BLOCCO_MONOLITH_POS,
   BRIDGE_PATH_SAMPLES,
@@ -21,7 +21,7 @@ import {
   getAttractionDisplayName,
   getAttractionDisplayZone,
 } from '../world/islandAttractions';
-import { CrystalState, MvccaConfig, ThemeStyle } from '../types/config';
+import { BackdoorApp, CrystalState, MvccaConfig, ThemeStyle } from '../types/config';
 
 interface Props {
   themeStyle: ThemeStyle;
@@ -30,6 +30,7 @@ interface Props {
   playerZ: number;
   crystals: CrystalState;
   onAirliftTo: (x: number, z: number, yaw?: number) => void;
+  onOpenBackdoor?: (zone: 'all' | 'piazza' | 'grotta') => void;
   onClose: () => void;
 }
 
@@ -40,6 +41,7 @@ export const MapModal: React.FC<Props> = ({
   playerZ,
   crystals,
   onAirliftTo,
+  onOpenBackdoor,
   onClose,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -328,6 +330,39 @@ export const MapModal: React.FC<Props> = ({
   const gamesAttractions = visibleAttractions.filter((a) => a.category === 'game');
   const crystalAttractions = visibleAttractions.filter((a) => a.category === 'crystal');
   const tunnelAttractions = visibleAttractions.filter((a) => a.category === 'tunnel');
+  const backdoorPiazzaApps = useMemo(
+    () => config.appsList.filter((a) => a.zone === 'piazza'),
+    [config.appsList]
+  );
+  const backdoorGrottaApps = useMemo(
+    () => config.appsList.filter((a) => a.zone === 'grotta'),
+    [config.appsList]
+  );
+
+  const renderBackdoorLink = (app: BackdoorApp) => {
+    const href = app.pageUrl || app.url;
+    return (
+      <a
+        key={app.id}
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        data-testid={`map-backdoor-app-${app.id}`}
+        className="riso-btn w-full px-3 py-2 text-left text-xs font-bold flex items-center justify-between gap-2"
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="text-sm shrink-0" aria-hidden="true">
+            {app.emoji || '🕹️'}
+          </span>
+          <div className="min-w-0">
+            <div className="font-extrabold truncate">{app.title}</div>
+            {app.desc && <div className="text-[11px] opacity-75 truncate">{app.desc}</div>}
+          </div>
+        </div>
+        <ExternalLink className="h-3.5 w-3.5 shrink-0 opacity-75" />
+      </a>
+    );
+  };
 
   const renderAttractionButton = (attr: IslandAttraction) => {
     const isCollected =
@@ -481,6 +516,43 @@ export const MapModal: React.FC<Props> = ({
                 ))}
               </div>
             </div>
+            {config.appsList.length > 0 && (
+              <div data-testid="map-backdoor-section" className="space-y-2 pt-1">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] font-extrabold uppercase tracking-wider opacity-75">
+                    🕹️ Backdoor App ({config.appsList.length})
+                  </p>
+                  {onOpenBackdoor && (
+                    <button
+                      type="button"
+                      data-testid="map-open-backdoor-all"
+                      onClick={() => onOpenBackdoor('all')}
+                      className="text-[11px] font-extrabold underline cursor-pointer opacity-80 hover:opacity-100"
+                    >
+                      Apri tutte
+                    </button>
+                  )}
+                </div>
+
+                {backdoorPiazzaApps.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-[10px] font-extrabold uppercase tracking-wide opacity-65">
+                      🎡 Piazza (Luna Park)
+                    </div>
+                    {backdoorPiazzaApps.map(renderBackdoorLink)}
+                  </div>
+                )}
+
+                {backdoorGrottaApps.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-[10px] font-extrabold uppercase tracking-wide opacity-65">
+                      🕳️ Grotta (Tunnel Collina)
+                    </div>
+                    {backdoorGrottaApps.map(renderBackdoorLink)}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
       </div>
