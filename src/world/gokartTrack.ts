@@ -28,26 +28,26 @@ export const GOKART_CONNECTOR_POINTS: TrackPoint2D[] = [
 ];
 
 // ~1000m closed circuit on the North Peninsula: Start/Finish straight, fast sweepers,
-// technical S-chicane, and two wide hairpins ("tornanti").
+// technical S-chicane, and wide sweeping hairpins ("tornanti") with clean curvature radius.
 export const GOKART_CONTROL_POINTS: TrackPoint2D[] = [
   { x: -34, z: -182 },
   { x: 24, z: -182 },
   { x: 96, z: -184 },
-  { x: 146, z: -206 },
-  { x: 152, z: -242 },
-  { x: 108, z: -252 },
-  { x: 76, z: -272 },
-  { x: 122, z: -302 },
-  { x: 138, z: -336 },
+  { x: 148, z: -200 },
+  { x: 158, z: -236 },
+  { x: 122, z: -260 },
+  { x: 108, z: -288 },
+  { x: 144, z: -314 },
+  { x: 138, z: -346 },
   { x: 76, z: -348 },
-  { x: 16, z: -322 },
-  { x: -30, z: -346 },
-  { x: -94, z: -344 },
-  { x: -148, z: -316 },
-  { x: -152, z: -266 },
-  { x: -92, z: -250 },
-  { x: -138, z: -214 },
-  { x: -102, z: -184 },
+  { x: 18, z: -324 },
+  { x: -38, z: -346 },
+  { x: -96, z: -346 },
+  { x: -148, z: -324 },
+  { x: -156, z: -278 },
+  { x: -144, z: -238 },
+  { x: -122, z: -198 },
+  { x: -86, z: -182 },
 ];
 
 function sampleClosedCatmullRom(pts: TrackPoint2D[], stepsPerSeg = 18): TrackSamplePoint[] {
@@ -359,6 +359,21 @@ export const GOKART_SECTOR_WINDOWS: readonly { id: number; minSNorm: number; max
 
 export const GOKART_TOTAL_SECTORS = GOKART_SECTOR_WINDOWS.length;
 
+/**
+ * Two physical split-time detector gates ("rilevatori di intertempi") placed directly
+ * atop the painted perpendicular asphalt timing stripes (Sector 2 & Sector 5).
+ */
+export const GOKART_SPLIT_GATES: readonly {
+  index: 1 | 2;
+  label: string;
+  sNorm: number;
+  windowHalf: number;
+  accentHex: number;
+}[] = [
+  { index: 1, label: 'INTERTEMPO 1', sNorm: 0.28, windowHalf: 0.025, accentHex: 0x00e5ff },
+  { index: 2, label: 'INTERTEMPO 2', sNorm: 0.69, windowHalf: 0.025, accentHex: 0xffb511 },
+];
+
 export interface LapTrackerState {
   inZone: boolean;
   lapRunning: boolean;
@@ -370,14 +385,23 @@ export interface LapTrackerState {
   checkpoint2Visited: boolean;
   checkpoint3Visited: boolean;
   sectorsVisited: boolean[];
+  split1Triggered: boolean;
+  split2Triggered: boolean;
+  lastSplit1Ms: number | null;
+  lastSplit2Ms: number | null;
+  bestSplit1Ms: number | null;
+  bestSplit2Ms: number | null;
 }
 
 export interface LapEvent {
-  type: 'lap_started' | 'lap_complete' | 'lap_invalid';
+  type: 'lap_started' | 'lap_complete' | 'lap_invalid' | 'split_complete';
   lapMs?: number;
   isNewBest?: boolean;
   coinsAwarded?: number;
   missingSectors?: number;
+  splitIndex?: 1 | 2;
+  splitMs?: number;
+  deltaMs?: number | null;
 }
 
 function emptySectors(): boolean[] {
@@ -396,6 +420,12 @@ export function createLapTrackerState(bestLapMs: number | null = null): LapTrack
     checkpoint2Visited: false,
     checkpoint3Visited: false,
     sectorsVisited: emptySectors(),
+    split1Triggered: false,
+    split2Triggered: false,
+    lastSplit1Ms: null,
+    lastSplit2Ms: null,
+    bestSplit1Ms: null,
+    bestSplit2Ms: null,
   };
 }
 
@@ -440,6 +470,8 @@ export function stepLapTracker(
         checkpoint2Visited: false,
         checkpoint3Visited: false,
         sectorsVisited: emptySectors(),
+        split1Triggered: false,
+        split2Triggered: false,
       },
       event: null,
     };
@@ -472,6 +504,29 @@ export function stepLapTracker(
       if (sNorm >= 0.20 && sNorm <= 0.34) next.checkpoint1Visited = true;
       if (sNorm >= 0.45 && sNorm <= 0.61) next.checkpoint2Visited = true;
       if (sNorm >= 0.72 && sNorm <= 0.89) next.checkpoint3Visited = true;
+
+      // Trigger split-time detectors right atop the perpendicular timing stripes (S1 & S2)
+      if (!next.split1Triggered && Math.abs(sNorm - GOKART_SPLIT_GATES[0].sNorm) <= GOKART_SPLIT_GATES[0].windowHalf) {
+        const splitMs = Math.round(next.currentLapMs);
+        const deltaMs = next.bestSplit1Ms !== null ? splitMs - next.bestSplit1Ms : null;
+        const isNewBest = next.bestSplit1Ms === null || splitMs < next.bestSplit1Ms;
+        next.split1Triggered = true;
+        next.lastSplit1Ms = splitMs;
+        if (isNewBest) next.bestSplit1Ms = splitMs;
+        event = { type: 'split_complete', splitIndex: 1, splitMs, deltaMs, isNewBest };
+      } else if (
+        !next.split2Triggered &&
+        next.split1Triggered &&
+        Math.abs(sNorm - GOKART_SPLIT_GATES[1].sNorm) <= GOKART_SPLIT_GATES[1].windowHalf
+      ) {
+        const splitMs = Math.round(next.currentLapMs);
+        const deltaMs = next.bestSplit2Ms !== null ? splitMs - next.bestSplit2Ms : null;
+        const isNewBest = next.bestSplit2Ms === null || splitMs < next.bestSplit2Ms;
+        next.split2Triggered = true;
+        next.lastSplit2Ms = splitMs;
+        if (isNewBest) next.bestSplit2Ms = splitMs;
+        event = { type: 'split_complete', splitIndex: 2, splitMs, deltaMs, isNewBest };
+      }
     }
   }
 
@@ -494,6 +549,8 @@ export function stepLapTracker(
         checkpoint2Visited: false,
         checkpoint3Visited: false,
         sectorsVisited: emptySectors(),
+        split1Triggered: false,
+        split2Triggered: false,
       };
       event = {
         type: 'lap_complete',
@@ -511,6 +568,8 @@ export function stepLapTracker(
         checkpoint2Visited: false,
         checkpoint3Visited: false,
         sectorsVisited: emptySectors(),
+        split1Triggered: false,
+        split2Triggered: false,
       };
       event = {
         type: 'lap_invalid',
@@ -525,6 +584,8 @@ export function stepLapTracker(
         checkpoint2Visited: false,
         checkpoint3Visited: false,
         sectorsVisited: emptySectors(),
+        split1Triggered: false,
+        split2Triggered: false,
       };
       event = { type: 'lap_started' };
     }

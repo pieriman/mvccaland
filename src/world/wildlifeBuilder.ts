@@ -7,6 +7,9 @@ interface WalkingCow {
   group: THREE.Group;
   whiteMat: THREE.MeshStandardMaterial;
   sandMat: THREE.MeshStandardMaterial;
+  spotMat: THREE.MeshStandardMaterial;
+  spotMeshes: THREE.Mesh[];
+  baseScale: number;
   centerX: number;
   centerZ: number;
   angle: number;
@@ -113,7 +116,7 @@ export function buildWildlifeSystem(): WildlifeSystem {
   ];
 
   cowZones.forEach(([cx, cz, rad], idx) => {
-    const { group: cow, whiteMat, sandMat } = buildChianinaWithClownHat(idx);
+    const { group: cow, whiteMat, sandMat, spotMat, spotMeshes } = buildChianinaWithClownHat(idx);
     const startX = cx + rad;
     const startZ = cz;
     const y = groundHeightAt(startX, startZ);
@@ -123,6 +126,9 @@ export function buildWildlifeSystem(): WildlifeSystem {
       group: cow,
       whiteMat,
       sandMat,
+      spotMat,
+      spotMeshes,
+      baseScale: 1.0,
       centerX: cx,
       centerZ: cz,
       angle: idx * 1.3,
@@ -427,7 +433,8 @@ export function buildWildlifeSystem(): WildlifeSystem {
 
     for (const c of cows) {
       if (c.mutatedColorHex) {
-        c.whiteMat.emissiveIntensity = isRiso ? 0.28 : 0.48;
+        c.whiteMat.emissiveIntensity = isRiso ? 0.36 : 0.62;
+        c.spotMat.emissiveIntensity = isRiso ? 0.32 : 0.55;
       }
     }
   };
@@ -461,6 +468,7 @@ export function buildWildlifeSystem(): WildlifeSystem {
     }
     if (!state.abducted) {
       c.group.rotation.set(0, c.headingYaw, 0);
+      c.group.scale.setScalar(c.baseScale);
       c.hopY = 0;
       c.hopVy = 0;
       c.dodgeVx = 0;
@@ -473,14 +481,31 @@ export function buildWildlifeSystem(): WildlifeSystem {
   const mutateCowPermanently = (index: number, hexColor: string) => {
     const c = cows[index];
     if (!c) return;
-    c.mutatedColorHex = hexColor;
-    c.whiteMat.color.set(hexColor);
-    c.whiteMat.emissive.set(hexColor);
-    c.whiteMat.emissiveIntensity = 0.45;
-    c.whiteMat.roughness = 0.42;
-    c.sandMat.color.set(hexColor);
-    c.sandMat.emissive.set(hexColor);
-    c.sandMat.emissiveIntensity = 0.25;
+    const orangeHex = hexColor || '#FF5A00';
+    const purpleHex = '#8B00FF';
+    c.mutatedColorHex = orangeHex;
+    c.baseScale = 3.0;
+    c.group.scale.setScalar(3.0);
+
+    // Fluorescent orange coat
+    c.whiteMat.color.set(orangeHex);
+    c.whiteMat.emissive.set(orangeHex);
+    c.whiteMat.emissiveIntensity = 0.62;
+    c.whiteMat.roughness = 0.38;
+
+    // Bright orange-tinted snout
+    c.sandMat.color.set(orangeHex);
+    c.sandMat.emissive.set(orangeHex);
+    c.sandMat.emissiveIntensity = 0.36;
+
+    // Vivid glowing purple spots across torso, legs, and head
+    c.spotMat.color.set(purpleHex);
+    c.spotMat.emissive.set(purpleHex);
+    c.spotMat.emissiveIntensity = 0.55;
+    c.spotMat.roughness = 0.36;
+    for (const s of c.spotMeshes) {
+      s.visible = true;
+    }
   };
 
   return {
@@ -527,17 +552,40 @@ function buildChianinaWithClownHat(idx: number): {
   group: THREE.Group;
   whiteMat: THREE.MeshStandardMaterial;
   sandMat: THREE.MeshStandardMaterial;
+  spotMat: THREE.MeshStandardMaterial;
+  spotMeshes: THREE.Mesh[];
 } {
   const g = new THREE.Group();
   const whiteMat = new THREE.MeshStandardMaterial({ color: RISO_HEX.paper, roughness: 0.78 });
   const darkMat = new THREE.MeshStandardMaterial({ color: RISO_HEX.ink, roughness: 0.7 });
   const sandMat = new THREE.MeshStandardMaterial({ color: RISO_HEX.sand, roughness: 0.75 });
+  const spotMat = new THREE.MeshStandardMaterial({ color: 0x8b00ff, roughness: 0.42 });
+  const spotMeshes: THREE.Mesh[] = [];
 
   // Torso
   const body = new THREE.Mesh(new THREE.BoxGeometry(1.15, 1.0, 2.0), whiteMat);
   body.position.set(0, 1.05, 0);
   addInkEdges(body);
   g.add(body);
+
+  // Hidden purple cow spots revealed permanently after UFO mutation
+  const spotSpecs: [number, number, number, number, number, number][] = [
+    [-0.585, 1.15, 0.35, 0.04, 0.42, 0.48],
+    [0.585, 0.98, -0.45, 0.04, 0.46, 0.56],
+    [0.585, 1.24, 0.55, 0.04, 0.34, 0.38],
+    [-0.585, 0.95, -0.58, 0.04, 0.38, 0.44],
+    [0.12, 1.56, -0.22, 0.52, 0.04, 0.58],
+    [-0.22, 1.56, 0.55, 0.38, 0.04, 0.42],
+    [0.0, 1.15, -1.01, 0.48, 0.42, 0.04],
+    [0.24, 1.48, 1.25, 0.3, 0.24, 0.3],
+  ];
+  for (const [sx, sy, sz, sw, sh, sd] of spotSpecs) {
+    const sp = new THREE.Mesh(new THREE.BoxGeometry(sw, sh, sd), spotMat);
+    sp.position.set(sx, sy, sz);
+    sp.visible = false;
+    g.add(sp);
+    spotMeshes.push(sp);
+  }
 
   // 4 legs
   for (const [lx, lz] of [
@@ -601,7 +649,7 @@ function buildChianinaWithClownHat(idx: number): {
   tail.rotation.x = 0.2;
   g.add(tail);
 
-  return { group: g, whiteMat, sandMat };
+  return { group: g, whiteMat, sandMat, spotMat, spotMeshes };
 }
 
 function buildPaperDuck(): { group: THREE.Group; headMat: THREE.MeshStandardMaterial } {

@@ -462,7 +462,7 @@ export function buildLandmarksAndProps(
     staticColliders.push(rampBody);
   };
 
-  addStuntRamp(rx + 14, rz + 14, 0, 0xf2b531, RISO_HEX.yellow);
+  addStuntRamp(50, 58, 0, 0xf2b531, RISO_HEX.yellow); // Relocated Olympic Long-Jump Ramp!
   addStuntRamp(26, 108, 0.25, 0xe85d4a, RISO_HEX.pink); // Stunt ramp #2 on South Meadow!
 
   // Giant Pushable Ball centered on the Football Pitch center spot (with 6-color respawn support)
@@ -1827,10 +1827,10 @@ export function buildLandmarksAndProps(
     addLetterBlock(ch, -24 + idx * 4.2, 114, letterPalette[idx % letterPalette.length]);
   });
 
-  // Giant 3D "S I L E G G E M U U" along Central-South Lawn (z = 56)
+  // Giant 3D "S I L E G G E M U U" along Central-South Lawn (z = 56, kept 11m clear of Long Jump ramp at x=50)
   const sileggLetters: BlockLetter[] = ['S', 'I', 'L', 'E', 'G', 'G', 'E', 'M', 'U', 'U'];
   sileggLetters.forEach((ch, idx) => {
-    addLetterBlock(ch, 16 + idx * 3.6, 56, letterPalette[(idx + 2) % letterPalette.length]);
+    addLetterBlock(ch, 8 + idx * 3.1, 56, letterPalette[(idx + 2) % letterPalette.length]);
   });
 
   // 12 Orange Traffic Cones along road edges & parking entrance

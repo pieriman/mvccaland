@@ -6,7 +6,9 @@ import {
   GOKART_START_GATE,
   GOKART_TRACK_Y,
   GOKART_SECTOR_WINDOWS,
+  GOKART_SPLIT_GATES,
   GOKART_TOTAL_SECTORS,
+  GOKART_TRACK_WIDTH,
   computeGokartApexBollards,
   distanceToGokartTrack,
   isInGokartZone,
@@ -18,6 +20,7 @@ import {
   stepLapTracker,
   formatLapTimeMs,
 } from './gokartTrack';
+import { computeOlympicJumpScore, LONG_JUMP_PIT } from './longJumpPitBuilder';
 import {
   GOKART_BASE_PACE_MS,
   createAiKartsState,
@@ -81,12 +84,24 @@ import {
 import { classifyViewportMode } from '../utils/viewportMode';
 import { audioSynth } from './audioSynth';
 
-test('Go-Kart circuit is approximately 1000m (within 975m..1025m) and forms a seamless closed loop', () => {
+test('Go-Kart circuit is approximately 912m with smoothed hairpins (min radius > track half-width + curb) and seamless closed loop', () => {
   assert.ok(
-    GOKART_TRACK_LENGTH_M >= 975 && GOKART_TRACK_LENGTH_M <= 1025,
-    `Expected Go-Kart track length ~1000m, got ${GOKART_TRACK_LENGTH_M.toFixed(1)}m`
+    GOKART_TRACK_LENGTH_M >= 880 && GOKART_TRACK_LENGTH_M <= 960,
+    `Expected smoothed Go-Kart track length ~912m, got ${GOKART_TRACK_LENGTH_M.toFixed(1)}m`
   );
   assert.ok(GOKART_TRACK_SAMPLES.length >= 200);
+
+  let maxAbsCurv = 0;
+  for (const s of GOKART_TRACK_SAMPLES) {
+    if (Math.abs(s.curvature) > maxAbsCurv) maxAbsCurv = Math.abs(s.curvature);
+  }
+  const minRadiusM = 1 / Math.max(maxAbsCurv, 1e-6);
+  const minSafeRadiusM = GOKART_TRACK_WIDTH * 0.5 + 0.85; // half-width + curb
+  assert.ok(
+    minRadiusM >= minSafeRadiusM,
+    `Hairpin turn radius (${minRadiusM.toFixed(2)}m) must be >= track half-width + curb (${minSafeRadiusM.toFixed(2)}m) to avoid folded polygons`
+  );
+
   const startDist = distanceToGokartTrack(GOKART_START_GATE.x, GOKART_START_GATE.z);
   assert.ok(startDist.centerDist < 0.8, `Start gate should lie right on track centerline, dist=${startDist.centerDist}`);
 
@@ -672,4 +687,76 @@ test('generateRandomGarageConfig covers all 5 vehicles, colors, and unlocked roo
     assert.ok(seenHats.has(h), `Expected randomizer to include hat ${h}`);
   }
   assert.equal(seenColors.size, VEHICLE_COLORS.length);
+});
+
+test('Go-Kart split-time detectors trigger S1 (0.28) and S2 (0.69) and compute lap-2 deltaMs', () => {
+  assert.equal(GOKART_SPLIT_GATES.length, 2);
+  assert.equal(GOKART_SPLIT_GATES[0].sNorm, 0.28);
+  assert.equal(GOKART_SPLIT_GATES[1].sNorm, 0.69);
+
+  let state = createLapTrackerState(null);
+  let res = stepLapTracker(state, 18, -182, 28, -182, GOKART_TRACK_Y, 0.2);
+  state = res.state;
+  assert.equal(res.event?.type, 'lap_started');
+
+  const p1 = sampleGokartPointAtS(0.28 * GOKART_TRACK_LENGTH_M);
+  res = stepLapTracker(state, p1.x - 1, p1.z, p1.x, p1.z, GOKART_TRACK_Y, 8.5);
+  state = res.state;
+  assert.equal(res.event?.type, 'split_complete');
+  assert.equal(res.event?.splitIndex, 1);
+  assert.equal(res.event?.isNewBest, true);
+  assert.equal(res.event?.deltaMs, null);
+
+  const p2 = sampleGokartPointAtS(0.69 * GOKART_TRACK_LENGTH_M);
+  res = stepLapTracker(state, p2.x - 1, p2.z, p2.x, p2.z, GOKART_TRACK_Y, 12.0);
+  state = res.state;
+  assert.equal(res.event?.type, 'split_complete');
+  assert.equal(res.event?.splitIndex, 2);
+  assert.equal(res.event?.isNewBest, true);
+
+  // Visit remaining sectors and cross start/finish to reset split triggers for Lap 2
+  for (let i = 0; i < GOKART_TOTAL_SECTORS; i++) {
+    const mid = GOKART_SECTOR_WINDOWS[i].centerSNorm;
+    const pt = sampleGokartPointAtS(mid * GOKART_TRACK_LENGTH_M);
+    res = stepLapTracker(state, pt.x - 1, pt.z, pt.x, pt.z, GOKART_TRACK_Y, 2.0);
+    state = res.state;
+  }
+  res = stepLapTracker(state, 18, -182, 28, -182, GOKART_TRACK_Y, 1.0);
+  state = res.state;
+  assert.equal(res.event?.type, 'lap_complete');
+
+  // Lap 2 faster S1 yields negative deltaMs
+  res = stepLapTracker(state, p1.x - 1, p1.z, p1.x, p1.z, GOKART_TRACK_Y, 7.2);
+  assert.equal(res.event?.type, 'split_complete');
+  assert.equal(res.event?.splitIndex, 1);
+  assert.equal(res.event?.isNewBest, true);
+  assert.ok((res.event?.deltaMs ?? 0) < 0, `Expected faster Lap 2 split deltaMs < 0, got ${res.event?.deltaMs}`);
+});
+
+test('computeOlympicJumpScore rewards speed, straight alignment, and ramp centering', () => {
+  const perfect = computeOlympicJumpScore({
+    entrySpeedMps: 30,
+    headingYawRad: 0,
+    lateralOffsetM: 0.1,
+    rampHalfWidthM: LONG_JUMP_PIT.rampHalfWidth,
+  });
+  const crooked = computeOlympicJumpScore({
+    entrySpeedMps: 30,
+    headingYawRad: 0.72,
+    lateralOffsetM: 2.6,
+    rampHalfWidthM: LONG_JUMP_PIT.rampHalfWidth,
+  });
+  const slow = computeOlympicJumpScore({
+    entrySpeedMps: 8,
+    headingYawRad: 0,
+    lateralOffsetM: 0,
+    rampHalfWidthM: LONG_JUMP_PIT.rampHalfWidth,
+  });
+
+  assert.equal(perfect.qualityLabel, 'PERFETTO');
+  assert.ok(perfect.combinedQuality01 > crooked.combinedQuality01 * 1.6);
+  assert.ok(perfect.boostForwardZ > crooked.boostForwardZ);
+  assert.ok(perfect.boostUpY > slow.boostUpY);
+  assert.equal(crooked.qualityLabel, 'STORTA');
+  assert.equal(slow.qualityLabel, 'STORTA');
 });

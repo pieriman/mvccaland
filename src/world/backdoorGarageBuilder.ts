@@ -440,6 +440,415 @@ function buildRetroSportsCoupe(initialTheme: ThemeStyle): {
   };
 }
 
+function createNumberDecalTexture(text: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, 128, 128);
+  ctx.font = '900 84px "PP Mori", Manrope, system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineWidth = 10;
+  ctx.strokeStyle = '#181818';
+  ctx.strokeText(text, 64, 68);
+  ctx.fillStyle = '#FAF7F0';
+  ctx.fillText(text, 64, 68);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function addCarWheels(
+  root: THREE.Group,
+  positions: [number, number][],
+  radius: number,
+  width: number,
+  rimHex: number,
+  tireHex = 0x181818
+): { rimMats: THREE.MeshStandardMaterial[] } {
+  const wheelMat = new THREE.MeshStandardMaterial({ color: tireHex, roughness: 0.9 });
+  const rimMat = new THREE.MeshStandardMaterial({ color: rimHex, metalness: 0.52, roughness: 0.34 });
+  const wheelGeo = new THREE.CylinderGeometry(radius, radius, width, 14);
+  wheelGeo.rotateZ(Math.PI / 2);
+  const rimGeo = new THREE.CylinderGeometry(radius * 0.56, radius * 0.56, width + 0.03, 10);
+  rimGeo.rotateZ(Math.PI / 2);
+  for (const [wx, wz] of positions) {
+    const w = new THREE.Mesh(wheelGeo, wheelMat);
+    w.position.set(wx, radius, wz);
+    root.add(w);
+    const r = new THREE.Mesh(rimGeo, rimMat);
+    r.position.set(wx, radius, wz);
+    root.add(r);
+  }
+  return { rimMats: [rimMat] };
+}
+
+function buildATeamVan(initialTheme: ThemeStyle): {
+  root: THREE.Group;
+  applyTheme: (theme: ThemeStyle) => void;
+} {
+  const isRiso = initialTheme === 'riso';
+  const root = new THREE.Group();
+  root.name = 'backdoor_ateam_van';
+
+  const blackMat = new THREE.MeshStandardMaterial({
+    color: 0x1c2026,
+    roughness: isRiso ? 0.78 : 0.42,
+    metalness: isRiso ? 0.08 : 0.35,
+  });
+  const greyMat = new THREE.MeshStandardMaterial({
+    color: 0x4b525c,
+    roughness: isRiso ? 0.78 : 0.46,
+    metalness: isRiso ? 0.06 : 0.25,
+  });
+  const redMat = new THREE.MeshStandardMaterial({
+    color: isRiso ? RISO_HEX.pink : 0xdc2626,
+    roughness: 0.4,
+  });
+  const glassMat = new THREE.MeshStandardMaterial({ color: 0x142230, metalness: 0.4, roughness: 0.2 });
+  const headMat = new THREE.MeshBasicMaterial({ color: 0xfff3c4 });
+
+  // Chunky full-size van hull (5.8m long x 2.48m wide x 2.5m tall)
+  const lower = new THREE.Mesh(new THREE.BoxGeometry(2.48, 1.05, 5.75), greyMat);
+  lower.position.set(0, 0.98, 0);
+  addInkEdges(lower);
+  root.add(lower);
+
+  const upper = new THREE.Mesh(new THREE.BoxGeometry(2.42, 1.12, 4.95), blackMat);
+  upper.position.set(0, 1.98, -0.35);
+  addInkEdges(upper);
+  root.add(upper);
+
+  // Sloped windshield front
+  const wind = new THREE.Mesh(new THREE.BoxGeometry(2.26, 0.72, 0.14), glassMat);
+  wind.position.set(0, 1.88, 2.24);
+  wind.rotation.x = -0.34;
+  root.add(wind);
+
+  // Iconic horizontal + rising diagonal red racing stripe along both sides
+  for (const sgn of [-1, 1]) {
+    const hStripe = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.24, 5.6), redMat);
+    hStripe.position.set(sgn * 1.26, 1.48, -0.05);
+    root.add(hStripe);
+
+    const dStripe = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.28, 1.95), redMat);
+    dStripe.position.set(sgn * 1.25, 2.02, -1.95);
+    dStripe.rotation.x = -0.68;
+    root.add(dStripe);
+  }
+
+  // Rear roof spoiler in red
+  const spoiler = new THREE.Mesh(new THREE.BoxGeometry(2.44, 0.18, 0.56), redMat);
+  spoiler.position.set(0, 2.62, -2.55);
+  addInkEdges(spoiler);
+  root.add(spoiler);
+
+  // Front chrome/dark bull bar + dual round fog lamps on roof
+  const bullbar = new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.52, 0.18), blackMat);
+  bullbar.position.set(0, 0.72, 2.98);
+  addInkEdges(bullbar);
+  root.add(bullbar);
+
+  for (const sx of [-0.82, 0.82]) {
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.22, 0.08), headMat);
+    head.position.set(sx, 0.92, 2.9);
+    root.add(head);
+
+    const tail = new THREE.Mesh(
+      new THREE.BoxGeometry(0.32, 0.48, 0.08),
+      new THREE.MeshBasicMaterial({ color: 0xff2b3c })
+    );
+    tail.position.set(sx * 1.22, 1.05, -2.9);
+    root.add(tail);
+  }
+  for (const lx of [-0.55, -0.18, 0.18, 0.55]) {
+    const spot = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.1, 8), headMat);
+    spot.rotation.x = Math.PI / 2;
+    spot.position.set(lx, 2.64, 1.9);
+    root.add(spot);
+  }
+
+  const { rimMats } = addCarWheels(
+    root,
+    [
+      [-1.24, 1.72],
+      [1.24, 1.72],
+      [-1.24, -1.75],
+      [1.24, -1.75],
+    ],
+    0.48,
+    0.34,
+    isRiso ? RISO_HEX.pink : 0xdc2626
+  );
+
+  return {
+    root,
+    applyTheme(theme: ThemeStyle) {
+      const r = theme === 'riso';
+      blackMat.roughness = r ? 0.78 : 0.42;
+      blackMat.metalness = r ? 0.08 : 0.35;
+      redMat.color.setHex(r ? RISO_HEX.pink : 0xdc2626);
+      rimMats[0].color.setHex(r ? RISO_HEX.pink : 0xdc2626);
+    },
+  };
+}
+
+function buildKnightCoupe(initialTheme: ThemeStyle): {
+  root: THREE.Group;
+  scannerDot: THREE.Mesh;
+  applyTheme: (theme: ThemeStyle) => void;
+} {
+  const isRiso = initialTheme === 'riso';
+  const root = new THREE.Group();
+  root.name = 'backdoor_knight_coupe';
+
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color: 0x101319,
+    metalness: isRiso ? 0.12 : 0.72,
+    roughness: isRiso ? 0.65 : 0.18,
+  });
+  const glassMat = new THREE.MeshStandardMaterial({ color: 0x121d2b, metalness: 0.65, roughness: 0.14 });
+  const scannerMat = new THREE.MeshBasicMaterial({ color: 0xff1e2d });
+
+  // Sleek long black wedge coupe (5.6m long x 2.38m wide x 1.48m tall)
+  const lower = new THREE.Mesh(new THREE.BoxGeometry(2.38, 0.56, 5.55), bodyMat);
+  lower.position.set(0, 0.68, 0);
+  addInkEdges(lower);
+  root.add(lower);
+
+  const hood = new THREE.Mesh(new THREE.BoxGeometry(2.28, 0.22, 2.2), bodyMat);
+  hood.position.set(0, 0.92, 1.55);
+  hood.rotation.x = 0.08;
+  root.add(hood);
+
+  const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.96, 0.52, 2.25), bodyMat);
+  cabin.position.set(0, 1.24, -0.35);
+  addInkEdges(cabin);
+  root.add(cabin);
+
+  const tTopGlass = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.12, 1.35), glassMat);
+  tTopGlass.position.set(0, 1.49, -0.3);
+  root.add(tTopGlass);
+
+  const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.92, 0.08, 1.15), glassMat);
+  windshield.position.set(0, 1.2, 1.02);
+  windshield.rotation.x = 0.45;
+  root.add(windshield);
+
+  const rearGlass = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.08, 1.28), glassMat);
+  rearGlass.position.set(0, 1.18, -1.78);
+  rearGlass.rotation.x = -0.36;
+  root.add(rearGlass);
+
+  // Recessed front scanner housing + animated sweeping red light bar!
+  const slot = new THREE.Mesh(
+    new THREE.BoxGeometry(1.36, 0.14, 0.08),
+    new THREE.MeshBasicMaterial({ color: 0x2a080c })
+  );
+  slot.position.set(0, 0.72, 2.79);
+  root.add(slot);
+
+  const scannerDot = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.12, 0.11), scannerMat);
+  scannerDot.position.set(0, 0.72, 2.82);
+  root.add(scannerDot);
+
+  // Continuous blacked-out red rear tail light panel
+  const tailPanel = new THREE.Mesh(
+    new THREE.BoxGeometry(2.12, 0.24, 0.08),
+    new THREE.MeshBasicMaterial({ color: 0x9e1120 })
+  );
+  tailPanel.position.set(0, 0.74, -2.79);
+  root.add(tailPanel);
+
+  addCarWheels(
+    root,
+    [
+      [-1.16, 1.68],
+      [1.16, 1.68],
+      [-1.16, -1.68],
+      [1.16, -1.68],
+    ],
+    0.42,
+    0.3,
+    0x2c323d
+  );
+
+  return {
+    root,
+    scannerDot,
+    applyTheme(theme: ThemeStyle) {
+      const r = theme === 'riso';
+      bodyMat.metalness = r ? 0.12 : 0.72;
+      bodyMat.roughness = r ? 0.65 : 0.18;
+    },
+  };
+}
+
+function buildAutomanCar(initialTheme: ThemeStyle): {
+  root: THREE.Group;
+  applyTheme: (theme: ThemeStyle) => void;
+} {
+  const isRiso = initialTheme === 'riso';
+  const root = new THREE.Group();
+  root.name = 'backdoor_automan_car';
+
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color: 0x0b0f1c,
+    metalness: isRiso ? 0.12 : 0.62,
+    roughness: isRiso ? 0.7 : 0.22,
+  });
+  const neonMat = new THREE.MeshBasicMaterial({ color: isRiso ? RISO_HEX.blue : 0x00f5ff });
+  const lineMat = new THREE.LineBasicMaterial({ color: isRiso ? RISO_HEX.blue : 0x00f5ff });
+
+  const addNeonBox = (w: number, h: number, d: number, x: number, y: number, z: number, rx = 0) => {
+    const geo = new THREE.BoxGeometry(w, h, d);
+    const mesh = new THREE.Mesh(geo, bodyMat);
+    mesh.position.set(x, y, z);
+    mesh.rotation.x = rx;
+    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 12), lineMat);
+    mesh.add(edges);
+    root.add(mesh);
+  };
+
+  // Sharp futuristic stealth wedge wrapped in glowing electric cyan wireframe lines!
+  addNeonBox(2.44, 0.5, 5.5, 0, 0.64, 0);
+  addNeonBox(2.38, 0.22, 2.0, 0, 0.88, 1.5, 0.16);
+  addNeonBox(1.94, 0.44, 2.35, 0, 1.12, -0.25);
+  addNeonBox(2.42, 0.16, 0.42, 0, 1.05, -2.55); // sharp rear wing
+
+  // Glowing side accent strips
+  for (const sgn of [-1, 1]) {
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.08, 5.38), neonMat);
+    strip.position.set(sgn * 1.24, 0.66, 0);
+    root.add(strip);
+  }
+  const frontBar = new THREE.Mesh(new THREE.BoxGeometry(2.36, 0.09, 0.08), neonMat);
+  frontBar.position.set(0, 0.56, 2.76);
+  root.add(frontBar);
+
+  const rearBar = new THREE.Mesh(new THREE.BoxGeometry(2.36, 0.11, 0.08), neonMat);
+  rearBar.position.set(0, 0.72, -2.76);
+  root.add(rearBar);
+
+  const { rimMats } = addCarWheels(
+    root,
+    [
+      [-1.18, 1.66],
+      [1.18, 1.66],
+      [-1.18, -1.66],
+      [1.18, -1.66],
+    ],
+    0.42,
+    0.32,
+    isRiso ? RISO_HEX.blue : 0x00e5ff
+  );
+
+  return {
+    root,
+    applyTheme(theme: ThemeStyle) {
+      const r = theme === 'riso';
+      neonMat.color.setHex(r ? RISO_HEX.blue : 0x00f5ff);
+      lineMat.color.setHex(r ? RISO_HEX.blue : 0x00f5ff);
+      rimMats[0].color.setHex(r ? RISO_HEX.blue : 0x00e5ff);
+    },
+  };
+}
+
+function buildGeneralOrangeCoupe(initialTheme: ThemeStyle): {
+  root: THREE.Group;
+  applyTheme: (theme: ThemeStyle) => void;
+} {
+  const isRiso = initialTheme === 'riso';
+  const root = new THREE.Group();
+  root.name = 'backdoor_general_coupe';
+
+  const orangeMat = new THREE.MeshStandardMaterial({
+    color: 0xff5c0a,
+    roughness: isRiso ? 0.68 : 0.28,
+    metalness: isRiso ? 0.04 : 0.22,
+  });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0x1e222a, roughness: 0.62 });
+  const glassMat = new THREE.MeshStandardMaterial({ color: 0x162436, metalness: 0.45, roughness: 0.2 });
+  const headMat = new THREE.MeshBasicMaterial({ color: 0xfff3c4 });
+
+  // Wide classic 70s/80s muscle coupe (5.7m long x 2.42m wide x 1.56m tall)
+  const lower = new THREE.Mesh(new THREE.BoxGeometry(2.42, 0.62, 5.68), orangeMat);
+  lower.position.set(0, 0.72, 0);
+  addInkEdges(lower);
+  root.add(lower);
+
+  const cabin = new THREE.Mesh(new THREE.BoxGeometry(2.04, 0.56, 2.25), orangeMat);
+  cabin.position.set(0, 1.3, -0.25);
+  addInkEdges(cabin);
+  root.add(cabin);
+
+  // Subtle neutral white/black sporty roof stripe (clean, no sensitive emblems)
+  const roofStripe = new THREE.Mesh(
+    new THREE.BoxGeometry(0.44, 0.04, 2.26),
+    new THREE.MeshStandardMaterial({ color: 0xfaf7f0, roughness: 0.5 })
+  );
+  roofStripe.position.set(0, 1.59, -0.25);
+  root.add(roofStripe);
+
+  const wind = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.1, 0.96), glassMat);
+  wind.position.set(0, 1.24, 1.02);
+  wind.rotation.x = 0.54;
+  root.add(wind);
+
+  const sideWin = new THREE.Mesh(new THREE.BoxGeometry(2.08, 0.36, 1.72), glassMat);
+  sideWin.position.set(0, 1.3, -0.25);
+  root.add(sideWin);
+
+  // Signature black push bar on the front bumper
+  const pushBar = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.56, 0.22), trimMat);
+  pushBar.position.set(0, 0.72, 2.95);
+  addInkEdges(pushBar);
+  root.add(pushBar);
+
+  // Bold white "01" decals on both doors
+  const decalTex = createNumberDecalTexture('01');
+  const decalMat = new THREE.MeshBasicMaterial({ map: decalTex, transparent: true, side: THREE.DoubleSide });
+  for (const sgn of [-1, 1]) {
+    const decal = new THREE.Mesh(new THREE.PlaneGeometry(1.05, 0.62), decalMat);
+    decal.position.set(sgn * 1.23, 0.76, 0.05);
+    decal.rotation.y = sgn > 0 ? Math.PI / 2 : -Math.PI / 2;
+    root.add(decal);
+  }
+
+  for (const sx of [-0.76, 0.76]) {
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.18, 0.08), headMat);
+    head.position.set(sx, 0.78, 2.86);
+    root.add(head);
+  }
+  const tailPanel = new THREE.Mesh(new THREE.BoxGeometry(2.26, 0.3, 0.08), trimMat);
+  tailPanel.position.set(0, 0.74, -2.86);
+  root.add(tailPanel);
+
+  addCarWheels(
+    root,
+    [
+      [-1.18, 1.74],
+      [1.18, 1.74],
+      [-1.18, -1.72],
+      [1.18, -1.72],
+    ],
+    0.44,
+    0.32,
+    0xcfd6de
+  );
+
+  return {
+    root,
+    applyTheme(theme: ThemeStyle) {
+      const r = theme === 'riso';
+      orangeMat.roughness = r ? 0.68 : 0.28;
+      orangeMat.metalness = r ? 0.04 : 0.22;
+    },
+  };
+}
+
 /**
  * Builds the expanded regular rectangular "Porta sul retro" lot extending from coastal_ring
  * straight East to the sea, enclosed by a chain-link fence (except the single West road entrance),
@@ -878,22 +1287,76 @@ export function buildBackdoorGarage(initialTheme: ThemeStyle): BackdoorGarageBui
     group.add(b);
   }
 
-  // 6. Parked Low-Poly Silver 80s Coupe at the sea-side far end (south of garage, facing West-NW)
-  const carLocalX = halfX - 12.2;
-  const carLocalZ = 8.4;
-  const carLocalYaw = -Math.PI / 2 - 0.28;
+  // 6. Parked 80s Cult TV Fleet — properly scaled to match the player's car!
+  const carLocalX = halfX - 13.5;
+  const carLocalZ = 11.2;
+  const carLocalYaw = -Math.PI / 2 - 0.26;
   const coupe = buildRetroSportsCoupe(initialTheme);
+  coupe.root.scale.setScalar(1.28); // Upscaled to match player's chunky rally car!
   coupe.root.position.set(carLocalX, 0.04, carLocalZ);
   coupe.root.rotation.y = carLocalYaw;
   group.add(coupe.root);
 
   const carBody = new CANNON.Body({
     mass: 0,
-    shape: new CANNON.Box(new CANNON.Vec3(1.02, 0.72, 2.25)),
+    shape: new CANNON.Box(new CANNON.Vec3(1.28, 0.9, 2.86)),
   });
-  carBody.position.set(baseX + carLocalX, baseY + 0.72, baseZ + carLocalZ);
+  carBody.position.set(baseX + carLocalX, baseY + 0.9, baseZ + carLocalZ);
   carBody.quaternion.setFromEuler(0, carLocalYaw, 0);
   colliders.push(carBody);
+
+  // Additional parked 80s TV fleet along North & South bays (keeping central aisle clear!)
+  const aTeam = buildATeamVan(initialTheme);
+  const aTeamPos = { x: -15.5, z: -17.5, yaw: 0.14 };
+  aTeam.root.position.set(aTeamPos.x, 0.04, aTeamPos.z);
+  aTeam.root.rotation.y = aTeamPos.yaw;
+  group.add(aTeam.root);
+  const aTeamBody = new CANNON.Body({
+    mass: 0,
+    shape: new CANNON.Box(new CANNON.Vec3(1.28, 1.32, 2.9)),
+  });
+  aTeamBody.position.set(baseX + aTeamPos.x, baseY + 1.32, baseZ + aTeamPos.z);
+  aTeamBody.quaternion.setFromEuler(0, aTeamPos.yaw, 0);
+  colliders.push(aTeamBody);
+
+  const knight = buildKnightCoupe(initialTheme);
+  const knightPos = { x: -4.5, z: -17.5, yaw: 0.04 };
+  knight.root.position.set(knightPos.x, 0.04, knightPos.z);
+  knight.root.rotation.y = knightPos.yaw;
+  group.add(knight.root);
+  const knightBody = new CANNON.Body({
+    mass: 0,
+    shape: new CANNON.Box(new CANNON.Vec3(1.22, 0.78, 2.82)),
+  });
+  knightBody.position.set(baseX + knightPos.x, baseY + 0.78, baseZ + knightPos.z);
+  knightBody.quaternion.setFromEuler(0, knightPos.yaw, 0);
+  colliders.push(knightBody);
+
+  const automan = buildAutomanCar(initialTheme);
+  const automanPos = { x: 6.5, z: -17.5, yaw: -0.06 };
+  automan.root.position.set(automanPos.x, 0.04, automanPos.z);
+  automan.root.rotation.y = automanPos.yaw;
+  group.add(automan.root);
+  const automanBody = new CANNON.Body({
+    mass: 0,
+    shape: new CANNON.Box(new CANNON.Vec3(1.24, 0.72, 2.78)),
+  });
+  automanBody.position.set(baseX + automanPos.x, baseY + 0.72, baseZ + automanPos.z);
+  automanBody.quaternion.setFromEuler(0, automanPos.yaw, 0);
+  colliders.push(automanBody);
+
+  const general = buildGeneralOrangeCoupe(initialTheme);
+  const generalPos = { x: -7.5, z: 17.5, yaw: Math.PI - 0.1 };
+  general.root.position.set(generalPos.x, 0.04, generalPos.z);
+  general.root.rotation.y = generalPos.yaw;
+  group.add(general.root);
+  const generalBody = new CANNON.Body({
+    mass: 0,
+    shape: new CANNON.Box(new CANNON.Vec3(1.24, 0.82, 2.86)),
+  });
+  generalBody.position.set(baseX + generalPos.x, baseY + 0.82, baseZ + generalPos.z);
+  generalBody.quaternion.setFromEuler(0, generalPos.yaw, 0);
+  colliders.push(generalBody);
 
   // 7. Front Interactive Marker (comfortably reachable right in front of the garage shutter!)
   const markerLocalX = garageLocalX - 6.6;
@@ -929,7 +1392,11 @@ export function buildBackdoorGarage(initialTheme: ThemeStyle): BackdoorGarageBui
     markerWorldPos: { x: baseX + markerLocalX, z: baseZ + markerLocalZ, y: baseY },
     landingObstacles: [
       { id: 'backdoor_garage', x: baseX + garageLocalX, z: baseZ + garageLocalZ, radius: 6.4 },
-      { id: 'backdoor_coupe', x: baseX + carLocalX, z: baseZ + carLocalZ, radius: 3.1 },
+      { id: 'backdoor_coupe', x: baseX + carLocalX, z: baseZ + carLocalZ, radius: 3.7 },
+      { id: 'backdoor_ateam', x: baseX + aTeamPos.x, z: baseZ + aTeamPos.z, radius: 3.8 },
+      { id: 'backdoor_knight', x: baseX + knightPos.x, z: baseZ + knightPos.z, radius: 3.6 },
+      { id: 'backdoor_automan', x: baseX + automanPos.x, z: baseZ + automanPos.z, radius: 3.6 },
+      { id: 'backdoor_general', x: baseX + generalPos.x, z: baseZ + generalPos.z, radius: 3.6 },
     ],
     applyTheme(theme: ThemeStyle) {
       const nextRiso = theme === 'riso';
@@ -944,6 +1411,10 @@ export function buildBackdoorGarage(initialTheme: ThemeStyle): BackdoorGarageBui
       markerRingMat.color.setHex(nextRiso ? RISO_HEX.pink : 0x00e5ff);
       postMat.color.setHex(nextRiso ? RISO_HEX.ink : 0x5a6470);
       coupe.applyTheme(theme);
+      aTeam.applyTheme(theme);
+      knight.applyTheme(theme);
+      automan.applyTheme(theme);
+      general.applyTheme(theme);
 
       const oldPad = padMat.map;
       padMat.map = createCrackedConcreteTexture(theme);
@@ -979,6 +1450,9 @@ export function buildBackdoorGarage(initialTheme: ThemeStyle): BackdoorGarageBui
       markerDiamond.position.y = 1.5 + Math.sin(elapsed * 2.6) * 0.22;
       const pulse = 1 + Math.sin(elapsed * 3.0) * 0.06;
       markerRing.scale.set(pulse, pulse, 1);
+
+      // Sweeping red scanner light across the Knight coupe nose grille
+      knight.scannerDot.position.x = Math.sin(elapsed * 3.1) * 0.5;
 
       // Irregular flickering amber warning beacon on the broken barrier pedestal
       const blinkOn = Math.sin(elapsed * 4.3) > 0.15 && Math.sin(elapsed * 19.0) > -0.55;

@@ -13,6 +13,8 @@ import {
   POND_RADIUS,
   POND_WATER_LEVEL,
   RISO_ZONE_POS,
+  RISO_CULDESAC_POS,
+  RISO_CULDESAC_RADIUS,
   ROAD_PATHS,
   ROUNDABOUTS,
   SCHOOL_HEIGHT,
@@ -41,6 +43,7 @@ import {
   GOKART_CONTROL_POINTS,
   GOKART_MIN_OBSTACLE_CLEARANCE,
   GOKART_SECTOR_WINDOWS,
+  GOKART_SPLIT_GATES,
   GOKART_START_GATE,
   GOKART_TRACK_LENGTH_M,
   GOKART_TRACK_WIDTH,
@@ -443,9 +446,26 @@ export function buildTerrainAndNature(
     );
     group.add(new THREE.Mesh(rightBorderGeo, roadBorderRightMat));
 
+    const centerCurve =
+      road.id === 'risograph_branch'
+        ? new THREE.CatmullRomCurve3(
+            roadPts.map((p, idx) =>
+              idx === roadPts.length - 1
+                ? new THREE.Vector3(
+                    p.x + RISO_CULDESAC_RADIUS + 0.4,
+                    heightSampler(p.x + RISO_CULDESAC_RADIUS + 0.4, p.z) + lift,
+                    p.z + 0.25
+                  )
+                : new THREE.Vector3(p.x, heightSampler(p.x, p.z) + lift, p.z)
+            ),
+            false,
+            'catmullrom',
+            0.5
+          )
+        : curve;
     const centerGeo = buildRoadDashedLineGeometry(
-      curve,
-      divisions,
+      centerCurve,
+      road.id === 'risograph_branch' ? 84 : divisions,
       0.3,
       lift + 0.035,
       undefined,
@@ -692,6 +712,55 @@ export function buildTerrainAndNature(
     group.add(centerIsland);
   }
 
+  // Finished rounded cul-de-sac turnaround cap in front of the Giant Risograph
+  {
+    const cx = RISO_CULDESAC_POS.x;
+    const cz = RISO_CULDESAC_POS.z;
+    const r = RISO_CULDESAC_RADIUS;
+    const cy = groundHeightAt(cx, cz) + 0.19;
+
+    const capOuter = new THREE.Mesh(
+      new THREE.CylinderGeometry(r + 0.44, r + 0.44, 0.06, 32),
+      roadBorderLeftMat
+    );
+    capOuter.position.set(cx, cy - 0.038, cz);
+    group.add(capOuter);
+
+    const capInnerRim = new THREE.Mesh(
+      new THREE.CylinderGeometry(r + 0.18, r + 0.18, 0.065, 32),
+      roadBorderRightMat
+    );
+    capInnerRim.position.set(cx, cy - 0.028, cz);
+    group.add(capInnerRim);
+
+    const capAsphalt = new THREE.Mesh(
+      new THREE.CylinderGeometry(r, r, 0.11, 32),
+      roadMat
+    );
+    capAsphalt.position.set(cx, cy, cz);
+    capAsphalt.receiveShadow = !isSoftwareGl;
+    group.add(capAsphalt);
+
+    // Subtle painted turnaround arc leaving the East entry wide open
+    const arcGeo = new THREE.RingGeometry(r * 0.56, r * 0.64, 28, 1, Math.PI * 0.35, Math.PI * 1.3);
+    arcGeo.rotateX(-Math.PI / 2);
+    const arcMesh = new THREE.Mesh(arcGeo, roadLineMat);
+    arcMesh.position.set(cx, cy + 0.052, cz);
+    group.add(arcMesh);
+
+    // Decorative concrete curb bumpers curving along the West side facing the giant Risograph press
+    const bumperMat = new THREE.MeshStandardMaterial({ color: 0xf4f1ea, roughness: 0.65 });
+    for (let i = -2; i <= 2; i++) {
+      const ang = Math.PI + i * 0.34;
+      const bx = cx + Math.cos(ang) * (r + 0.38);
+      const bz = cz + Math.sin(ang) * (r + 0.38);
+      const bollard = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 0.72, 8), bumperMat);
+      bollard.position.set(bx, cy + 0.36, bz);
+      addInkEdges(bollard, 28);
+      group.add(bollard);
+    }
+  }
+
   // 3a. ~1000m GO-KART PENINSULA CIRCUIT + RED/WHITE RACING CURBS ("Cordoli") + SAND RUNOFFS ("Vie di Fuga") + CHECKERED LINE
   const gkPts3 = GOKART_CONTROL_POINTS.map((p) => new THREE.Vector3(p.x, GOKART_TRACK_Y + 0.13, p.z));
   const gkCurve = new THREE.CatmullRomCurve3(gkPts3, true, 'catmullrom', 0.5);
@@ -759,6 +828,85 @@ export function buildTerrainAndNature(
     cpBar.rotation.z = Math.atan2(pt.tx, pt.tz);
     cpBar.position.set(pt.x, GOKART_TRACK_Y + 0.165, pt.z);
     group.add(cpBar);
+  }
+
+  // 2 Overhead Split-Time Detector Gantries ("rilevatori di intertempi") atop S1 & S2 stripes
+  const gantryPillarMat = new THREE.MeshStandardMaterial({
+    color: 0x22262e,
+    roughness: 0.45,
+    metalness: 0.55,
+  });
+  for (const gate of GOKART_SPLIT_GATES) {
+    const pt = sampleGokartPointAtS(gate.sNorm * GOKART_TRACK_LENGTH_M);
+    const gYaw = Math.atan2(pt.tx, pt.tz);
+    const archGroup = new THREE.Group();
+    archGroup.name = `gokart_split_gate_${gate.index}`;
+    archGroup.position.set(pt.x, GOKART_TRACK_Y, pt.z);
+    archGroup.rotation.y = gYaw;
+
+    // Glowing ground sensor loop bar embedded directly over the perpendicular asphalt stripe
+    const sensorMat = new THREE.MeshBasicMaterial({
+      color: gate.accentHex,
+      polygonOffset: true,
+      polygonOffsetFactor: -5,
+      polygonOffsetUnits: -5,
+    });
+    const sensorLoop = new THREE.Mesh(new THREE.PlaneGeometry(GOKART_TRACK_WIDTH - 0.4, 0.62), sensorMat);
+    sensorLoop.rotation.x = -Math.PI / 2;
+    sensorLoop.position.y = 0.175;
+    archGroup.add(sensorLoop);
+
+    const halfSpan = GOKART_TRACK_WIDTH * 0.5 + 1.15;
+    for (const sgn of [-1, 1]) {
+      const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.55, 5.4, 0.55), gantryPillarMat);
+      pillar.position.set(sgn * halfSpan, 2.7, 0);
+      addInkEdges(pillar, 28);
+      archGroup.add(pillar);
+
+      const beacon = new THREE.Mesh(
+        new THREE.SphereGeometry(0.32, 10, 8),
+        new THREE.MeshStandardMaterial({
+          color: gate.accentHex,
+          emissive: gate.accentHex,
+          emissiveIntensity: 1.6,
+          roughness: 0.25,
+        })
+      );
+      beacon.position.set(sgn * halfSpan, 5.65, 0);
+      archGroup.add(beacon);
+    }
+
+    const crossBeam = new THREE.Mesh(new THREE.BoxGeometry(halfSpan * 2 + 0.6, 0.92, 0.58), gantryPillarMat);
+    crossBeam.position.y = 5.15;
+    addInkEdges(crossBeam, 28);
+    archGroup.add(crossBeam);
+
+    // Readable double-sided split banner
+    const sc = document.createElement('canvas');
+    sc.width = 512;
+    sc.height = 96;
+    const sCtx = sc.getContext('2d')!;
+    sCtx.fillStyle = '#121722';
+    sCtx.fillRect(0, 0, 512, 96);
+    sCtx.strokeStyle = gate.index === 1 ? '#00E5FF' : '#FFB511';
+    sCtx.lineWidth = 8;
+    sCtx.strokeRect(4, 4, 504, 88);
+    sCtx.fillStyle = gate.index === 1 ? '#00E5FF' : '#FFB511';
+    sCtx.font = '900 40px "PP Mori", Manrope, system-ui, sans-serif';
+    sCtx.textAlign = 'center';
+    sCtx.textBaseline = 'middle';
+    sCtx.fillText(`S${gate.index} · ${gate.label}`, 256, 50);
+    const sTex = new THREE.CanvasTexture(sc);
+    sTex.colorSpace = THREE.SRGBColorSpace;
+    const faceMat = new THREE.MeshBasicMaterial({ map: sTex });
+    for (const dir of [1, -1]) {
+      const sign = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 1.32), faceMat);
+      sign.position.set(0, 5.15, dir * 0.31);
+      if (dir === -1) sign.rotation.y = Math.PI;
+      archGroup.add(sign);
+    }
+
+    group.add(archGroup);
   }
 
   // Checkered Start / Finish Line across the straight at GOKART_START_GATE
@@ -1393,6 +1541,10 @@ export function buildTerrainAndNature(
     if (tunnelCorridorMask(x, z) > 0.05) continue;
     if (gokartUnderpassMask(x, z) > 0.02) continue;
     if (isInsideFootballPitch(x, z, 4.5)) continue;
+    if (Math.hypot(x - RISO_CULDESAC_POS.x, z - RISO_CULDESAC_POS.z) <= RISO_CULDESAC_RADIUS + 1.5) continue;
+    if (Math.abs(x - 50) <= 7.8 && z >= 38.0 && z <= 101.5) continue;
+    if (Math.hypot(x - 194, z - 4) < 5.5) continue;
+    if (Math.hypot(x + 174, z - 92) < 22.0) continue;
     if (z < -160 && distanceToGokartTrack(x, z).dist < 7.2) continue;
 
     const y = groundHeightAt(x, z);
@@ -1430,6 +1582,10 @@ export function buildTerrainAndNature(
     if (tunnelCorridorMask(x, z) > 0.05) continue;
     if (gokartUnderpassMask(x, z) > 0.02) continue;
     if (isInsideFootballPitch(x, z, 4.5)) continue;
+    if (Math.hypot(x - RISO_CULDESAC_POS.x, z - RISO_CULDESAC_POS.z) <= RISO_CULDESAC_RADIUS + 1.5) continue;
+    if (Math.abs(x - 50) <= 7.8 && z >= 38.0 && z <= 101.5) continue;
+    if (Math.hypot(x - 194, z - 4) < 5.5) continue;
+    if (Math.hypot(x + 174, z - 92) < 22.0) continue;
     if (z < -160 && distanceToGokartTrack(x, z).dist < 7.2) continue;
 
     const roadDist = distanceToRoadNetwork(x, z).dist;
@@ -2117,6 +2273,8 @@ function buildGokartSandRunoffGeometry(
     const tA = sampleTrapAt(i);
     const tB = sampleTrapAt(i + 1);
     if (tA.width <= 0.2 && tB.width <= 0.2) continue;
+    // Skip inflection segments where outer runoff switches sides to prevent crossed bowtie quads
+    if (tA.width > 0.2 && tB.width > 0.2 && tA.outerSide !== tB.outerSide) continue;
 
     const side = tA.width >= tB.width ? tA.outerSide : tB.outerSide;
     const wA = tA.outerSide === side ? tA.width : 0;

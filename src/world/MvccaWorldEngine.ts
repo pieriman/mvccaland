@@ -82,6 +82,19 @@ import {
   PianoAmphitheaterResult,
   buildPianoAmphitheater,
 } from './pianoAmphitheaterBuilder';
+import {
+  LongJumpPitBuildResult,
+  LongJumpScoredEvent,
+  buildLongJumpPit,
+} from './longJumpPitBuilder';
+import {
+  CoastalLookoutsBuildResult,
+  buildCoastalLookouts,
+} from './coastalLookoutsBuilder';
+import {
+  computeChiusiSkyLighting,
+  computeChiusiSolarAngles,
+} from './chiusiSolarSky';
 import { audioSynth } from './audioSynth';
 import { ChiusiWeather, classifySeaState } from '../services/weatherService';
 import {
@@ -132,6 +145,13 @@ export interface EngineCallbacks {
     bestLapMs: number | null
   ) => void;
   onGokartLapInvalid?: (missingSectors: number) => void;
+  onGokartSplitComplete?: (
+    splitIndex: 1 | 2,
+    splitMs: number,
+    deltaMs: number | null,
+    isNewBest: boolean
+  ) => void;
+  onLongJumpScored?: (evt: LongJumpScoredEvent) => void;
   onLimiterStateChange?: (limiterActive: boolean) => void;
   onFootballGoal?: (side: 'west' | 'east', nextColorHex: number, isRemote?: boolean) => void;
   onLocalHorn?: (x: number, y: number, z: number) => void;
@@ -154,8 +174,22 @@ export class MvccaWorldEngine {
   private sunLight: THREE.DirectionalLight;
   private sunLightOffset = new THREE.Vector3(80, 110, 65);
   private starField: THREE.Points;
+  private starMat!: THREE.PointsMaterial;
+  private skyDome!: THREE.Mesh;
+  private skyDomeUniforms!: {
+    uZenith: { value: THREE.Color };
+    uMid: { value: THREE.Color };
+    uHorizon: { value: THREE.Color };
+    uSunDir: { value: THREE.Vector3 };
+    uSunColor: { value: THREE.Color };
+    uHaloStrength: { value: number };
+  };
   private celestialDisc!: THREE.Mesh;
   private celestialMat!: THREE.MeshBasicMaterial;
+  private solarLiveMode = true;
+  private currentSolarHour = 13;
+  private targetSolarHour = 13;
+  private solarSyncAccum = 0;
 
   private rainMesh!: THREE.InstancedMesh;
   private rainDrops: { x: number; y: number; z: number; speed: number }[] = [];
@@ -170,6 +204,8 @@ export class MvccaWorldEngine {
   private backdoorPortals!: BackdoorPortalMarkers;
   private backdoorGarage!: BackdoorGarageBuildResult;
   private pianoAmphitheater!: PianoAmphitheaterResult;
+  private longJumpPit!: LongJumpPitBuildResult;
+  private coastalLookouts!: CoastalLookoutsBuildResult;
   private helicopter!: HelicopterRig;
   private vehicleVisual!: VehicleVisualRig;
   private landingObstacles: LandingObstacle[] = [];
@@ -498,12 +534,62 @@ export class MvccaWorldEngine {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
+    // Smooth continuous Gradient Sky Dome driven by astronomical Chiusi solar elevation + weather
+    this.skyDomeUniforms = {
+      uZenith: { value: new THREE.Color(0x4294d9) },
+      uMid: { value: new THREE.Color(0x8dc9ec) },
+      uHorizon: { value: new THREE.Color(0xd9eef7) },
+      uSunDir: { value: new THREE.Vector3(0.4, 0.7, 0.4).normalize() },
+      uSunColor: { value: new THREE.Color(0xfff0b0) },
+      uHaloStrength: { value: 0.65 },
+    };
+    const skyMat = new THREE.ShaderMaterial({
+      uniforms: this.skyDomeUniforms,
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+      vertexShader: /* glsl */ `
+        varying vec3 vWorldDir;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldDir = normalize(position);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uZenith;
+        uniform vec3 uMid;
+        uniform vec3 uHorizon;
+        uniform vec3 uSunDir;
+        uniform vec3 uSunColor;
+        uniform float uHaloStrength;
+        varying vec3 vWorldDir;
+        void main() {
+          float h = clamp(vWorldDir.y, 0.0, 1.0);
+          vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.24, h));
+          col = mix(col, uZenith, smoothstep(0.2, 0.85, h));
+          float sunDot = max(dot(normalize(vWorldDir), normalize(uSunDir)), 0.0);
+          float halo = pow(sunDot, 10.0) * 0.45 + pow(sunDot, 64.0) * 0.55;
+          col += uSunColor * halo * uHaloStrength;
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+    this.skyDome = new THREE.Mesh(new THREE.SphereGeometry(560, 28, 18), skyMat);
+    this.skyDome.renderOrder = -10;
+    this.scene.add(this.skyDome);
+
     // Night Starfield & Celestial Sun/Moon Disc
     this.starField = this.buildStarField();
     this.scene.add(this.starField);
 
-    this.celestialMat = new THREE.MeshBasicMaterial({ color: 0xffdf78, fog: false });
-    this.celestialDisc = new THREE.Mesh(new THREE.SphereGeometry(11, 20, 16), this.celestialMat);
+    this.celestialMat = new THREE.MeshBasicMaterial({
+      color: 0xffdf78,
+      fog: false,
+      transparent: true,
+      opacity: 1,
+    });
+    this.celestialDisc = new THREE.Mesh(new THREE.SphereGeometry(12, 20, 16), this.celestialMat);
     this.celestialDisc.position.set(160, 210, 130);
     this.scene.add(this.celestialDisc);
 
@@ -683,6 +769,26 @@ export class MvccaWorldEngine {
     this.pianoAmphitheater = buildPianoAmphitheater(this.themeStyle);
     this.scene.add(this.pianoAmphitheater.group);
 
+    this.longJumpPit = buildLongJumpPit(this.themeStyle, {
+      onJumpLaunch: (boostForwardZ, boostUpY) => {
+        if (!this.chassisBody) return;
+        this.chassisBody.velocity.z += boostForwardZ;
+        this.chassisBody.velocity.y = Math.max(this.chassisBody.velocity.y + boostUpY * 0.55, boostUpY);
+      },
+      onJumpScored: (evt) => {
+        this.callbacks.onLongJumpScored?.(evt);
+      },
+    });
+    this.scene.add(this.longJumpPit.group);
+
+    this.coastalLookouts = buildCoastalLookouts(this.isSoftwareGl, this.themeStyle);
+    this.scene.add(this.coastalLookouts.group);
+    this.coastalLookouts.staticColliders.forEach((b) => {
+      b.material = this.groundPhysMat;
+      this.world.addBody(b);
+    });
+    this.landingObstacles.push(...this.coastalLookouts.obstacleDiscs);
+
     this.aiKarts = createAiKartsState();
     this.aiKartRigs = this.aiKarts.map((k) => {
       const rig = buildAiKartVisual(k, this.isSoftwareGl);
@@ -745,8 +851,15 @@ export class MvccaWorldEngine {
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    const mat = new THREE.PointsMaterial({ color: 0xfaf7f0, size: 2.2, sizeAttenuation: true });
-    const pts = new THREE.Points(geo, mat);
+    this.starMat = new THREE.PointsMaterial({
+      color: 0xfaf7f0,
+      size: 2.2,
+      sizeAttenuation: true,
+      transparent: true,
+      opacity: 0,
+      fog: false,
+    });
+    const pts = new THREE.Points(geo, this.starMat);
     pts.visible = false;
     return pts;
   }
@@ -1233,6 +1346,8 @@ export class MvccaWorldEngine {
     this.backdoorPortals.applyTheme(theme);
     this.backdoorGarage.applyTheme(theme);
     this.pianoAmphitheater?.applyTheme(theme);
+    this.longJumpPit?.applyTheme(theme);
+    this.coastalLookouts?.applyTheme(theme);
     this.helicopter.applyTheme(theme);
     this.rebuildVehicleVisual();
     this.aiKartRigs.forEach((rig) => rig.applyTheme(theme));
@@ -1271,111 +1386,96 @@ export class MvccaWorldEngine {
     this.applyTimeMode(this.timeMode);
   }
 
+  public setSolarLiveMode(live: boolean): void {
+    this.solarLiveMode = live;
+    if (live) {
+      const nowSolar = computeChiusiSolarAngles(new Date());
+      this.targetSolarHour = nowSolar.localHour;
+      this.applyContinuousSolarSky(this.currentSolarHour);
+    }
+  }
+
   public applyTimeMode(mode: TimeMode): void {
     this.timeMode = mode;
-    const isRiso = this.themeStyle === 'riso';
-    const cond = this.weather?.condition ?? 'clear';
-    const isRainOrStorm = cond === 'rain' || cond === 'storm';
-    const isFog = cond === 'fog';
-    const isCloudy = cond === 'cloudy';
-
-    if (mode === 'dawn') {
-      const baseSky = isRiso ? 0xfaf0e6 : 0xebd0c2;
-      const skyColor = new THREE.Color(baseSky);
-      if (isRainOrStorm) skyColor.lerp(new THREE.Color(0x9ca5b3), 0.62);
-      else if (isFog) skyColor.lerp(new THREE.Color(0xe5dfd9), 0.7);
-      this.scene.background = skyColor;
-      (this.scene.fog as THREE.FogExp2).color.copy(skyColor);
-      (this.scene.fog as THREE.FogExp2).density = isFog ? 0.011 : isRainOrStorm ? 0.0052 : isRiso ? 0.0017 : 0.0025;
-      const sunMult = isRainOrStorm ? 0.65 : isFog ? 0.78 : 1.0;
-      this.hemiLight.color.setHex(isRiso ? 0xfff5ea : 0xfce0d4);
-      this.hemiLight.groundColor.setHex(isRiso ? RISO_HEX.paper : 0xcfb8a4);
-      this.hemiLight.intensity = isRiso ? 0.98 : 0.76;
-      this.sunLight.color.setHex(0xffc68c);
-      this.sunLight.intensity = 1.18 * sunMult;
-      this.sunLightOffset.set(135, 38, -68);
-      this.sunLight.position.copy(this.sunLightOffset);
-      this.terrain.oceanMaterial.color.setHex(isRiso ? RISO_HEX.paper : 0x569eb8);
-      this.starField.visible = false;
-      this.celestialDisc.visible = !isRainOrStorm && !isFog;
-      this.celestialMat.color.setHex(0xffb470);
-      this.celestialDisc.position.set(215, 62, -98);
-    } else if (mode === 'day') {
-      const baseSky = isRiso ? RISO_HEX.paper : RALLY_HEX.skyDay;
-      const skyColor = new THREE.Color(baseSky);
-      if (isRainOrStorm) {
-        skyColor.lerp(new THREE.Color(isRiso ? 0xd9d7cf : 0x8ea4b8), 0.72);
-      } else if (isFog) {
-        skyColor.lerp(new THREE.Color(isRiso ? 0xe9e6dd : 0xd6e2e8), 0.78);
-      } else if (isCloudy) {
-        skyColor.lerp(new THREE.Color(isRiso ? 0xebe8df : 0xbdd1e0), 0.45);
-      }
-      this.scene.background = skyColor;
-      (this.scene.fog as THREE.FogExp2).color.copy(skyColor);
-      (this.scene.fog as THREE.FogExp2).density = isFog
-        ? 0.011
-        : isRainOrStorm
-          ? 0.0054
-          : isCloudy
-            ? 0.0032
-            : isRiso
-              ? 0.0014
-              : 0.0022;
-
-      const sunMult = isRainOrStorm ? 0.62 : isFog ? 0.72 : isCloudy ? 0.85 : 1.0;
-      this.hemiLight.color.setHex(isRiso ? 0xffffff : 0xdaf0ff);
-      this.hemiLight.groundColor.setHex(isRiso ? RISO_HEX.paper : 0xd9c79b);
-      this.hemiLight.intensity = (isRiso ? 1.12 : 0.78) * (isRainOrStorm ? 0.85 : 1.0);
-      this.sunLight.color.setHex(isRiso ? 0xffffff : 0xfff3d8);
-      this.sunLight.intensity = (isRiso ? 0.98 : 1.32) * sunMult;
-      this.sunLightOffset.set(80, 110, 65);
-      this.sunLight.position.copy(this.sunLightOffset);
-      this.terrain.oceanMaterial.color.setHex(isRiso ? RISO_HEX.paper : RALLY_HEX.water);
-      this.starField.visible = false;
-      this.celestialDisc.visible = !isRainOrStorm && !isFog;
-      this.celestialMat.color.setHex(isRiso ? RISO_HEX.yellow : 0xffe484);
-      this.celestialDisc.position.set(160, 210, 130);
-    } else if (mode === 'sunset') {
-      const baseSky = isRiso ? 0xfbe5d6 : RALLY_HEX.skySunset;
-      const skyColor = new THREE.Color(baseSky);
-      if (isRainOrStorm) {
-        skyColor.lerp(new THREE.Color(0x7c7b88), 0.55);
-      } else if (isFog) {
-        skyColor.lerp(new THREE.Color(0xdcc9be), 0.6);
-      }
-      this.scene.background = skyColor;
-      (this.scene.fog as THREE.FogExp2).color.copy(skyColor);
-      (this.scene.fog as THREE.FogExp2).density = isFog ? 0.0115 : isRainOrStorm ? 0.0058 : isRiso ? 0.0019 : 0.0029;
-      const sunMult = isRainOrStorm ? 0.6 : isFog ? 0.75 : 1.0;
-      this.hemiLight.color.setHex(0xffcca4);
-      this.hemiLight.groundColor.setHex(isRiso ? 0xe5b89e : 0x8a5b46);
-      this.hemiLight.intensity = isRiso ? 0.9 : 0.7;
-      this.sunLight.color.setHex(0xff8e42);
-      this.sunLight.intensity = 1.4 * sunMult;
-      this.sunLightOffset.set(-120, 40, -55);
-      this.sunLight.position.copy(this.sunLightOffset);
-      this.terrain.oceanMaterial.color.setHex(isRiso ? 0xf7e8dc : 0x3b8ea1);
-      this.starField.visible = false;
-      this.celestialDisc.visible = !isRainOrStorm && !isFog;
-      this.celestialMat.color.setHex(0xff8244);
-      this.celestialDisc.position.set(-220, 76, -100);
+    if (!this.solarLiveMode) {
+      const nowSolar = computeChiusiSolarAngles(new Date());
+      const sunriseH = nowSolar.sunriseMin / 60;
+      const sunsetH = nowSolar.sunsetMin / 60;
+      this.targetSolarHour =
+        mode === 'dawn'
+          ? sunriseH + 0.15
+          : mode === 'day'
+            ? 12.75
+            : mode === 'sunset'
+              ? sunsetH - 0.15
+              : 1.0;
     } else {
-      // Night Mode
-      this.scene.background = new THREE.Color(0x0d101c);
-      (this.scene.fog as THREE.FogExp2).color.setHex(0x0d101c);
-      (this.scene.fog as THREE.FogExp2).density = isFog ? 0.012 : isRainOrStorm ? 0.0065 : 0.004;
-      this.hemiLight.color.setHex(0x2d3c66);
-      this.hemiLight.groundColor.setHex(0x141824);
-      this.hemiLight.intensity = 0.28;
-      this.sunLight.color.setHex(0x88a8ff);
-      this.sunLight.intensity = isRainOrStorm ? 0.16 : 0.24;
-      this.sunLightOffset.set(-60, 95, 70);
-      this.sunLight.position.copy(this.sunLightOffset);
-      this.terrain.oceanMaterial.color.setHex(0x11253c);
-      this.starField.visible = !isRainOrStorm && !isFog;
-      this.celestialDisc.visible = !isRainOrStorm && !isFog;
+      const nowSolar = computeChiusiSolarAngles(new Date());
+      this.targetSolarHour = nowSolar.localHour;
+      this.currentSolarHour = nowSolar.localHour;
+    }
+    this.applyContinuousSolarSky(this.currentSolarHour);
+  }
+
+  private applyContinuousSolarSky(localHour: number): void {
+    const cond = this.weather?.condition ?? 'clear';
+    const isRiso = this.themeStyle === 'riso';
+    const isRainOrStorm = cond === 'rain' || cond === 'storm';
+
+    const solar = computeChiusiSolarAngles(new Date(), localHour);
+    const sky = computeChiusiSkyLighting(solar, cond, this.themeStyle);
+
+    // Smooth gradient Sky Dome shader uniforms
+    this.skyDomeUniforms.uZenith.value.setRGB(sky.zenithColor.r, sky.zenithColor.g, sky.zenithColor.b);
+    this.skyDomeUniforms.uMid.value.setRGB(sky.midColor.r, sky.midColor.g, sky.midColor.b);
+    this.skyDomeUniforms.uHorizon.value.setRGB(sky.horizonColor.r, sky.horizonColor.g, sky.horizonColor.b);
+    this.skyDomeUniforms.uSunDir.value.set(sky.sunDirection.x, sky.sunDirection.y, sky.sunDirection.z);
+    this.skyDomeUniforms.uSunColor.value.setRGB(sky.sunDiscColor.r, sky.sunDiscColor.g, sky.sunDiscColor.b);
+    this.skyDomeUniforms.uHaloStrength.value = sky.sunHaloStrength;
+
+    const fogColor = new THREE.Color(sky.fogColor.r, sky.fogColor.g, sky.fogColor.b);
+    this.scene.background = fogColor;
+    const fog = this.scene.fog as THREE.FogExp2;
+    fog.color.copy(fogColor);
+    fog.density = sky.fogDensity;
+
+    // Smooth directional sun/moon lighting & hemisphere bounce
+    this.hemiLight.color.setRGB(sky.hemiSkyColor.r, sky.hemiSkyColor.g, sky.hemiSkyColor.b);
+    this.hemiLight.groundColor.setRGB(sky.hemiGroundColor.r, sky.hemiGroundColor.g, sky.hemiGroundColor.b);
+    this.hemiLight.intensity = sky.hemiIntensity;
+
+    this.sunLight.color.setRGB(sky.sunColor.r, sky.sunColor.g, sky.sunColor.b);
+    this.sunLight.intensity = sky.sunIntensity;
+    this.sunLightOffset.set(
+      sky.sunDirection.x * 165,
+      Math.max(28, sky.sunDirection.y * 165),
+      sky.sunDirection.z * 165
+    );
+    this.sunLight.position.copy(this.sunLightOffset);
+
+    this.terrain.oceanMaterial.color.setRGB(sky.oceanColor.r, sky.oceanColor.g, sky.oceanColor.b);
+
+    // Stars & celestial disc smoothly fade in/out across twilight
+    this.starField.visible = sky.starOpacity > 0.02;
+    if (this.starMat) this.starMat.opacity = sky.starOpacity;
+
+    const discVis = Math.max(sky.sunDiscOpacity, sky.moonOpacity);
+    this.celestialDisc.visible = discVis > 0.02;
+    this.celestialMat.opacity = discVis;
+    if (sky.sunDiscOpacity >= sky.moonOpacity) {
+      this.celestialMat.color.setRGB(sky.sunDiscColor.r, sky.sunDiscColor.g, sky.sunDiscColor.b);
+      this.celestialDisc.position.set(
+        sky.sunDirection.x * 290,
+        Math.max(12, sky.sunDirection.y * 290),
+        sky.sunDirection.z * 290
+      );
+    } else {
       this.celestialMat.color.setHex(0xeaf1ff);
-      this.celestialDisc.position.set(-130, 195, 140);
+      this.celestialDisc.position.set(
+        sky.moonDirection.x * 270,
+        Math.max(30, sky.moonDirection.y * 270),
+        sky.moonDirection.z * 270
+      );
     }
 
     if (this.rainMesh) {
@@ -1386,35 +1486,32 @@ export class MvccaWorldEngine {
     }
 
     if (this.fireworkMesh) {
-      this.fireworkMesh.visible = mode === 'night' && !isRainOrStorm && cond !== 'snow';
+      this.fireworkMesh.visible = sky.isNight && !isRainOrStorm && cond !== 'snow';
     }
 
     if (this.bloomPass) {
-      this.bloomPass.enabled = mode === 'night' && !isRiso;
+      this.bloomPass.enabled = sky.isNight && !isRiso;
       this.bloomPass.threshold = 0.99;
-      this.bloomPass.strength = mode === 'night' ? 0.16 : 0;
+      this.bloomPass.strength = sky.isNight ? 0.16 : 0;
     }
 
+    const dayNorm = THREE.MathUtils.clamp((sky.altitudeDeg + 8) / 28, 0, 1);
     this.scene.environmentIntensity = isRiso
-      ? mode === 'night'
-        ? 0.2
-        : 0.38
-      : mode === 'night'
-        ? 0.18
-        : mode === 'sunset' || mode === 'dawn'
-          ? 0.52
-          : 0.58;
+      ? 0.2 + dayNorm * 0.2
+      : 0.18 + dayNorm * 0.42;
 
-    const isNight = mode === 'night';
-    const isSunsetOrNight = mode === 'night' || mode === 'sunset';
+    const isNight = sky.isNight;
+    const isTwilightOrNight = sky.altitudeDeg < 4.5;
+    const lampFactor = THREE.MathUtils.clamp((4.5 - sky.altitudeDeg) / 9.5, 0, 1);
+    const lampGlow = THREE.MathUtils.lerp(0.05, 2.6, lampFactor);
     for (const pr of this.landmarks.poleRigs) {
       if (pr.kind === 'lamp' && pr.bulbMat) {
-        pr.lit = isSunsetOrNight;
-        pr.bulbMat.emissiveIntensity = isNight ? 2.6 : isSunsetOrNight ? 1.2 : 0.05;
+        pr.lit = isTwilightOrNight;
+        pr.bulbMat.emissiveIntensity = lampGlow;
         pr.bulbMat.color.setHex(pr.colorHex);
         pr.bulbMat.emissive.setHex(pr.colorHex);
         if (pr.pointLight) {
-          pr.pointLight.intensity = isNight ? 54 : isSunsetOrNight ? 20 : 0;
+          pr.pointLight.intensity = lampFactor * 54;
           pr.pointLight.color.setHex(pr.colorHex);
         }
         pr.pivot.traverse((child) => {
@@ -1422,11 +1519,11 @@ export class MvccaWorldEngine {
             const pm = child.material as THREE.MeshBasicMaterial;
             pm.color.setHex(pr.colorHex);
             pm.blending = isRiso ? THREE.NormalBlending : THREE.AdditiveBlending;
-            pm.opacity = isNight ? (isRiso ? 0.3 : 0.44) : isSunsetOrNight ? 0.2 : 0.0;
+            pm.opacity = lampFactor * (isRiso ? 0.3 : 0.44);
           } else if (child instanceof THREE.Sprite && child.userData.isLampHalo) {
             const hm = child.material as THREE.SpriteMaterial;
             hm.color.setHex(pr.colorHex);
-            hm.opacity = isNight ? (isRiso ? 0.32 : 0.46) : isSunsetOrNight ? 0.22 : 0.0;
+            hm.opacity = lampFactor * (isRiso ? 0.32 : 0.46);
           }
         });
       }
@@ -2112,6 +2209,47 @@ export class MvccaWorldEngine {
     }
     this.backdoorPortals.update(this.elapsed);
     this.backdoorGarage.update(this.elapsed, dt);
+
+    // Smooth continuous Chiusi astronomical solar clock (gradual zero-step sky & light transitions!)
+    this.solarSyncAccum += dt;
+    if (this.solarLiveMode) {
+      if (this.solarSyncAccum >= 1.0) {
+        this.solarSyncAccum = 0;
+        this.targetSolarHour = computeChiusiSolarAngles(new Date()).localHour;
+      }
+    }
+    let dh = this.targetSolarHour - this.currentSolarHour;
+    if (dh > 12) dh -= 24;
+    if (dh < -12) dh += 24;
+    if (Math.abs(dh) > 0.002) {
+      const rate = this.solarLiveMode ? 0.45 : 2.2;
+      this.currentSolarHour = ((this.currentSolarHour + dh * Math.min(1, dt * rate)) % 24 + 24) % 24;
+      this.applyContinuousSolarSky(this.currentSolarHour);
+    } else if (this.solarSyncAccum === 0 && this.solarLiveMode) {
+      this.applyContinuousSolarSky(this.currentSolarHour);
+    }
+
+    if (this.longJumpPit && this.chassisBody && this.vehicle) {
+      const cp = this.chassisBody.position;
+      const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(
+        new THREE.Quaternion(
+          this.chassisBody.quaternion.x,
+          this.chassisBody.quaternion.y,
+          this.chassisBody.quaternion.z,
+          this.chassisBody.quaternion.w
+        )
+      );
+      const yaw = Math.atan2(forward.x, forward.z);
+      const grounded = this.vehicle.wheelInfos.some((w) => w.isInContact);
+      const spd = Math.hypot(this.chassisBody.velocity.x, this.chassisBody.velocity.z);
+      this.longJumpPit.update(dt, cp.x, cp.y, cp.z, yaw, grounded, spd);
+    }
+    this.coastalLookouts?.update(dt, this.elapsed, this.timeMode === 'night' || this.timeMode === 'sunset');
+
+    if (this.skyDome && this.chassisBody) {
+      this.skyDome.position.set(this.chassisBody.position.x, 0, this.chassisBody.position.z);
+    }
+
     if (this.mode === 'playing' || this.mode === 'modal') {
       this.islandStayClock += dt;
     }
@@ -2329,6 +2467,18 @@ export class MvccaWorldEngine {
     if (lapStep.event) {
       if (lapStep.event.type === 'lap_started') {
         audioSynth.playLapChime(false);
+      } else if (
+        lapStep.event.type === 'split_complete' &&
+        lapStep.event.splitIndex !== undefined &&
+        lapStep.event.splitMs !== undefined
+      ) {
+        audioSynth.playLapChime(Boolean(lapStep.event.isNewBest));
+        this.callbacks.onGokartSplitComplete?.(
+          lapStep.event.splitIndex,
+          lapStep.event.splitMs,
+          lapStep.event.deltaMs ?? null,
+          Boolean(lapStep.event.isNewBest)
+        );
       } else if (lapStep.event.type === 'lap_invalid') {
         this.callbacks.onGokartLapInvalid?.(lapStep.event.missingSectors ?? 1);
       } else if (

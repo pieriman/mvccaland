@@ -24,6 +24,8 @@ export const SCHOOL_HEIGHT = 11.5;
 export const PARKING_POS: Point2D = { x: -30, z: -46 };
 export const LUNA_PARK_POS: Point2D = { x: 102, z: 98 };
 export const RISO_ZONE_POS: Point2D = { x: -116, z: 14 };
+export const RISO_CULDESAC_POS: Point2D = { x: -106, z: 14 };
+export const RISO_CULDESAC_RADIUS = 6.8;
 export const PIANO_ZONE_POS: Point2D = { x: -58, z: 106 };
 export const BACKDOOR_LOT = {
   xMin: 150.5,
@@ -107,7 +109,7 @@ export const GOKART_UNDERPASS = {
 };
 
 export const JUMP_RAMP_ZONES: { x: number; z: number; radius: number }[] = [
-  { x: RISO_ZONE_POS.x + 14, z: RISO_ZONE_POS.z + 14, radius: 9.5 },
+  { x: 50, z: 58, radius: 9.5 }, // Relocated Olympic Long-Jump Ramp (conflict-free open meadow)
   { x: 26, z: 108, radius: 9.5 },
   { x: NORTH_BEACH_RAMP.x, z: NORTH_BEACH_RAMP.centerZ, radius: 14.5 },
 ];
@@ -135,7 +137,6 @@ export const ROUNDABOUTS: { x: number; z: number; radius: number }[] = [
   { x: 0, z: 10, radius: 9.0 }, // South Tunnel Plaza (valley_ring + south_spokes + tunnel_ns)
   { x: 138, z: 32, radius: 9.5 }, // East Coastal Luna Park & Bridge Junction (coastal_ring + lunapark_branch)
   { x: 102, z: 98, radius: 9.0 }, // Luna Park Plaza Terminal
-  { x: -146, z: 16, radius: 9.5 }, // West Coastal Junction (coastal_ring + risograph_branch)
   { x: -72, z: 16, radius: 7.5 }, // South-West Valley Risograph Junction (valley_ring + risograph_branch)
   { x: -46, z: 42, radius: 8.0 }, // South-West Valley Piano & Via delle Fontanelle Base
   { x: -72, z: -46, radius: 8.5 }, // West Tunnel Portal Junction (valley_ring + tunnel_ew)
@@ -256,9 +257,9 @@ export const ROAD_PATHS: { id: string; width: number; closed: boolean; points: P
     width: 6.6,
     closed: false,
     points: [
-      { x: -146, z: 16 },
-      { x: -116, z: 14 },
       { x: -72, z: 16 },
+      { x: -92, z: 15 },
+      RISO_CULDESAC_POS,
     ],
   },
   {
@@ -851,6 +852,11 @@ export function getSurfaceType(x: number, z: number): SurfaceType {
     return 'parking';
   }
 
+  // Olympic long-jump sand landing pit right South of relocated Jump Ramp #1 at (50, 58)
+  if (Math.abs(x - 50) <= 5.3 && z >= 63.4 && z <= 99.4) {
+    return 'sand';
+  }
+
   if (z < -160 && Math.abs(x) < 188) {
     if (distanceToGokartTrack(x, z).dist <= 0.2) return 'road';
     if (isInGokartRunoffSand(x, z)) return 'sand';
@@ -958,6 +964,9 @@ export function isTreeLocationClear(x: number, z: number): boolean {
   if (Math.hypot(x - PIANO_ZONE_POS.x, z - PIANO_ZONE_POS.z) < 26) return false;
   if (isInsideBackdoorLot(x, z, 4.5) || isOnBackdoorDriveway(x, z, 3.0)) return false;
   if (isInsideFootballPitch(x, z, 6.0)) return false;
+  if (Math.abs(x - 50) <= 13.5 && z >= 38 && z <= 104) return false; // Relocated Olympic Long Jump
+  if (Math.hypot(x - 194, z - 4) < 8.5) return false; // East sunrise sofa bench
+  if (x <= -124 && x >= -198 && z >= 72 && z <= 112) return false; // West Granada cliff & cobble road
   if (z < -158 && distanceToGokartTrack(x, z).dist < 9.5) return false;
   if (Math.abs(x - 24) < 24 && Math.abs(z + 182) < 24) return false;
   if (Math.abs(x - NORTH_BEACH_RAMP.x) < 14 && z <= -252 && z > -405) return false;
@@ -974,6 +983,8 @@ export function isPoleOutsideRoads(x: number, z: number, outerEdgeMargin = 1.8):
   if (distanceToGokartTrack(x, z).dist < 6.0) return false;
   if (isInsideBackdoorLot(x, z, 3.5) || isOnBackdoorDriveway(x, z, 2.2)) return false;
   if (isInsideFootballPitch(x, z, 4.5)) return false;
+  if (Math.abs(x - 50) <= 12.0 && z >= 40 && z <= 103) return false;
+  if (x <= -124 && x >= -198 && z >= 74 && z <= 110) return false;
   if (tunnelCorridorMask(x, z) > 0.01) return false;
   if (isNearTunnelExit(x, z, 6.5)) return false;
   if (Math.abs(x - NORTH_BEACH_RAMP.x) < 11.5 && z <= -256 && z >= -394) return false;

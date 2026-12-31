@@ -18,9 +18,13 @@ export const UFO_RETURN_DEPART_DURATION_S = 1.4;
 
 export const UFO_BEAM_COLOR_HEX = 0xf4ff00;
 
+export const UFO_RETURNED_COW_SCALE = 3.0;
+export const UFO_MUTATED_ORANGE_HEX = '#FF5A00';
+export const UFO_MUTATED_SPOT_PURPLE_HEX = '#8B00FF';
+
 export const UFO_MUTATION_COLORS = {
   purple: '#A020F0',
-  orange: '#FF5F1F',
+  orange: UFO_MUTATED_ORANGE_HEX,
 } as const;
 
 export type UfoMutationColorHex =
@@ -693,8 +697,8 @@ export class UfoAbductionController {
         this.ufoPos = { x: nextX, y: nextY + 52, z: nextZ };
         this.rig.group.position.set(this.ufoPos.x, this.ufoPos.y, this.ufoPos.z);
 
-        // Mutate the cow permanently to Neon Purple (#A020F0) or Neon Orange (#FF5F1F) right before drop
-        this.mutatedColor = selectUfoMutationColor(this.rng);
+        // Mutate the cow permanently to fluorescent orange (#FF5A00) with purple spots right before drop
+        this.mutatedColor = UFO_MUTATED_ORANGE_HEX;
         this.hooks.mutateCowPermanently(this.targetCowIndex, this.mutatedColor);
         this.rig.group.visible = true;
         this.mooTimer = 0;
@@ -710,7 +714,8 @@ export class UfoAbductionController {
       const arrive = Math.min(1, p / 0.35);
       const arriveEase = 1 - Math.pow(1 - arrive, 2.5);
       const startY = this.anchorGroundY + 52;
-      const hoverY = this.anchorGroundY + this.hoverHeight;
+      const returnHoverHeight = this.hoverHeight + 4.8;
+      const hoverY = this.anchorGroundY + returnHoverHeight;
       this.ufoPos = {
         x: this.anchorX,
         y: startY + (hoverY - startY) * arriveEase,
@@ -721,8 +726,11 @@ export class UfoAbductionController {
       if (p >= 0.3) {
         const dropP = Math.min(1, (p - 0.3) / 0.65);
         this.updateBeamGeometry(true, 0.9);
-        const dropY = this.anchorGroundY + (1 - dropP) * (this.hoverHeight - 1.2);
-        const cowScale = dropP < 0.2 ? 0.25 + (dropP / 0.2) * 0.75 : 1.0;
+        const dropY = this.anchorGroundY + (1 - dropP) * (returnHoverHeight - 4.2);
+        const cowScale =
+          dropP < 0.25
+            ? 0.45 + (dropP / 0.25) * (UFO_RETURNED_COW_SCALE - 0.45)
+            : UFO_RETURNED_COW_SCALE;
         this.hooks.setCowAbductionState(this.targetCowIndex, {
           abducted: true,
           x: this.anchorX,
@@ -742,7 +750,7 @@ export class UfoAbductionController {
       }
 
       if (p >= 1) {
-        // Set cow cleanly back onto meadow grass, mutated permanently!
+        // Set giant 3x mutated cow cleanly back onto meadow grass, mutated permanently!
         this.hooks.setCowAbductionState(this.targetCowIndex, {
           abducted: false,
           x: this.anchorX,
@@ -751,7 +759,7 @@ export class UfoAbductionController {
           tiltX: 0,
           tiltZ: 0,
           visible: true,
-          scale: 1,
+          scale: UFO_RETURNED_COW_SCALE,
         });
         this.updateBeamGeometry(false, 0);
         this.transitionTo('return_depart');
@@ -762,9 +770,10 @@ export class UfoAbductionController {
     if (this.phase === 'return_depart') {
       const p = Math.min(1, this.phaseTimer / UFO_RETURN_DEPART_DURATION_S);
       const ease = p * p * p;
+      const returnHoverHeight = this.hoverHeight + 4.8;
       this.ufoPos = {
         x: this.anchorX - ease * 38,
-        y: this.anchorGroundY + this.hoverHeight + ease * 95,
+        y: this.anchorGroundY + returnHoverHeight + ease * 95,
         z: this.anchorZ + ease * 32,
       };
       this.rig.group.position.set(this.ufoPos.x, this.ufoPos.y, this.ufoPos.z);

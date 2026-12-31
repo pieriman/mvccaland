@@ -5,9 +5,11 @@ import {
   UFO_DEPART_DURATION_S,
   UFO_DESCEND_DURATION_S,
   UFO_LIFT_DURATION_S,
+  UFO_MUTATED_ORANGE_HEX,
   UFO_MUTATION_COLORS,
   UFO_PROXIMITY_INITIAL_COOLDOWN_S,
   UFO_PROXIMITY_RANGE_M,
+  UFO_RETURNED_COW_SCALE,
   UFO_RETURN_WAIT_MAX_S,
   UFO_RETURN_WAIT_MIN_S,
   canTriggerUfoEvent,
@@ -139,12 +141,13 @@ test('UfoAbductionController runs full ~6s abduction lock, 20-30s free-driving r
   let cowVisible = true;
   let cowAbducted = false;
   let cowMaxY = 0;
+  let cowScale = 1;
   let mutatedHex: string | null = null;
   let thereminStarts = 0;
   let thereminStops = 0;
   let mooCount = 0;
 
-  // Deterministic rng returning 0.25 (< 0.4 bump chance, 22.5s return wait, Purple #A020F0 mutation)
+  // Deterministic rng returning 0.25 (< 0.4 bump chance, 22.5s return wait; returned cow is always fluorescent orange 3x)
   const controller = createUfoAbductionController(
     {
       getCowPositions: () => [{ x: -40, z: 45 }],
@@ -153,6 +156,7 @@ test('UfoAbductionController runs full ~6s abduction lock, 20-30s free-driving r
         cowAbducted = pose.abducted;
         if (pose.visible !== undefined) cowVisible = pose.visible;
         if (pose.y !== undefined && pose.y > cowMaxY) cowMaxY = pose.y;
+        if (pose.scale !== undefined) cowScale = pose.scale;
       },
       mutateCowPermanently: (_idx, hex) => {
         mutatedHex = hex;
@@ -224,7 +228,7 @@ test('UfoAbductionController runs full ~6s abduction lock, 20-30s free-driving r
   assert.equal(controller.hasCameraOverride(), true, 'Return drop uses exact abduction-style camera framing');
   const camTarget = controller.getCameraTarget({ x: returnCtx.carX, y: returnCtx.carY, z: returnCtx.carZ });
   assert.ok(camTarget.camY >= 3.0);
-  assert.equal(mutatedHex, UFO_MUTATION_COLORS.purple);
+  assert.equal(mutatedHex, UFO_MUTATED_ORANGE_HEX);
   assert.equal(thereminStarts, 2);
 
   // Finish return drop & departure near returnCtx? Check anchor moved near car on transition!
@@ -232,6 +236,7 @@ test('UfoAbductionController runs full ~6s abduction lock, 20-30s free-driving r
   assert.equal(controller.getPhase(), 'completed');
   assert.equal(cowVisible, true);
   assert.equal(cowAbducted, false, 'Mutated cow resumes grazing peacefully');
+  assert.equal(cowScale, UFO_RETURNED_COW_SCALE, 'Returned cow stays 3x larger than normal cows');
   assert.equal(controller.areControlsLocked(), false);
   assert.equal(controller.hasCameraOverride(), false);
   assert.equal(thereminStops, 2);

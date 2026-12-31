@@ -91,6 +91,7 @@ test('all open roads terminate cleanly at roundabouts or hubs with zero orphan d
     { x: PARKING_POS.x, z: -32 }, // Parking lot South entrance
     { x: 0, z: -182 }, // Go-Kart paddock
     { x: -24, z: 108 }, // Concert amphitheater East arrival turnaround
+    { x: -106, z: 14 }, // Finished Risograph front cul-de-sac turnaround
   ];
   for (const road of ROAD_PATHS) {
     if (road.closed) continue;

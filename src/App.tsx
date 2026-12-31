@@ -550,6 +550,7 @@ export default function App() {
 
   // Real-time 60s seasonal lighting check when timeSetting === 'live'
   useEffect(() => {
+    engineRef.current?.setSolarLiveMode(timeSetting === 'live');
     if (timeSetting !== 'live') {
       setTimeMode(timeSetting);
       return;
@@ -732,6 +733,35 @@ export default function App() {
     lapToastTimerRef.current = window.setTimeout(() => setLapToast(null), 3800);
   };
 
+  const handleGokartSplitCompleteRef = useRef<
+    (splitIndex: 1 | 2, splitMs: number, deltaMs: number | null, isNewBest: boolean) => void
+  >(() => {});
+  handleGokartSplitCompleteRef.current = (splitIndex, splitMs, deltaMs, isNewBest) => {
+    const timeStr = formatLapTimeMs(splitMs);
+    const deltaStr =
+      deltaMs !== null
+        ? ` (${deltaMs <= 0 ? '-' : '+'}${(Math.abs(deltaMs) / 1000).toFixed(2)}s)`
+        : isNewBest
+          ? ' (migliore!)'
+          : '';
+    setLapToast(`⏱️ Intertempo S${splitIndex}: ${timeStr}${deltaStr}`);
+    if (lapToastTimerRef.current) window.clearTimeout(lapToastTimerRef.current);
+    lapToastTimerRef.current = window.setTimeout(() => setLapToast(null), 3200);
+  };
+
+  const handleLongJumpScoredRef = useRef<
+    (evt: { distanceM: number; isRecord: boolean; entrySpeedKmh: number; alignmentPct: number; qualityLabel: string }) => void
+  >(() => {});
+  handleLongJumpScoredRef.current = (evt) => {
+    setLapToast(
+      evt.isRecord
+        ? `🏅 RECORD SALTO IN LUNGO! ${evt.distanceM.toFixed(1)} m · ${evt.qualityLabel} (${evt.alignmentPct}% dritta)`
+        : `🦘 Salto in lungo: ${evt.distanceM.toFixed(1)} m · ${evt.qualityLabel} (${evt.entrySpeedKmh} km/h)`
+    );
+    if (lapToastTimerRef.current) window.clearTimeout(lapToastTimerRef.current);
+    lapToastTimerRef.current = window.setTimeout(() => setLapToast(null), 3800);
+  };
+
   const handleLimiterChangeRef = useRef<(limiterActive: boolean) => void>(() => {});
   handleLimiterChangeRef.current = (limiterActive) => {
     if (!limiterActive) {
@@ -786,6 +816,9 @@ export default function App() {
         onGokartLapComplete: (lapMs, isNewBest, coinsAwarded, bestLapMs) =>
           handleGokartLapCompleteRef.current(lapMs, isNewBest, coinsAwarded, bestLapMs),
         onGokartLapInvalid: (missing) => handleGokartLapInvalidRef.current(missing),
+        onGokartSplitComplete: (idx, ms, delta, best) =>
+          handleGokartSplitCompleteRef.current(idx, ms, delta, best),
+        onLongJumpScored: (evt) => handleLongJumpScoredRef.current(evt),
         onLimiterStateChange: (active) => handleLimiterChangeRef.current(active),
         onFootballGoal: (side, nextColorHex, isRemote) =>
           handleFootballGoalRef.current(side, nextColorHex, isRemote),

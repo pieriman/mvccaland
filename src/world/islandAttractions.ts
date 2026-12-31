@@ -195,8 +195,8 @@ export const ISLAND_ATTRACTIONS: IslandAttraction[] = [
     shortLabel: 'RAMPA',
     color: '#FFB511',
     category: 'landmark',
-    coords: { x: RISO_ZONE_POS.x + 14, z: RISO_ZONE_POS.z + 14 },
-    airliftTarget: { x: RISO_ZONE_POS.x + 14, z: RISO_ZONE_POS.z + 4, yaw: 0 },
+    coords: { x: 50, z: 58 },
+    airliftTarget: { x: 50, z: 42, yaw: 0 },
   },
   {
     id: 'football',
