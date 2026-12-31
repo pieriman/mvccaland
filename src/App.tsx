@@ -5,8 +5,6 @@ import {
   Clock,
   Car,
   Map as MapIcon,
-  Volume2,
-  VolumeX,
   Compass,
   Maximize,
   Minimize,
@@ -68,6 +66,13 @@ import { MvccaWorldEngine, PARKING_POS } from './world/MvccaWorldEngine';
 import { MuseumInteriorEngine } from './world/MuseumInteriorEngine';
 import { GAMES_REGISTRY, getGameDisplayTitle } from './games/registry';
 import { audioSynth } from './world/audioSynth';
+import {
+  AudioChannelId,
+  DEFAULT_AUDIO_CHANNEL_ID,
+  DEFAULT_RADIO_VOLUME,
+  resolveChannelAudioState,
+} from './world/audioChannels';
+import { AudioChannelSelector } from './components/AudioChannelSelector';
 import {
   GYRO_STEER_DEADZONE_DEG,
   GYRO_STEER_MAX_TILT_DEG,
@@ -323,7 +328,10 @@ export default function App() {
   const isTouchCapable =
     isMobileLayout || (typeof window !== 'undefined' && detectTouchDevice());
 
-  const [audioOn, setAudioOn] = useState(false);
+  const [audioChannel, setAudioChannel] = useState<AudioChannelId>(DEFAULT_AUDIO_CHANNEL_ID);
+  const [radioError, setRadioError] = useState(false);
+  const radioAudioRef = useRef<HTMLAudioElement | null>(null);
+  const radioSeqRef = useRef(0);
   const [driveMode, setDriveMode] = useState<DriveControlMode>(() => loadDriveMode());
   const [gyroInverted, setGyroInverted] = useState<boolean>(() => loadGyroInverted());
   const touchButtonsRef = useRef({ left: false, right: false, gas: false, brake: false });
@@ -1035,10 +1043,28 @@ export default function App() {
     return () => document.removeEventListener('fullscreenchange', onFs);
   }, []);
 
-  // Keep global audio mute strictly authoritative at all times
+  // Keep global synth mute state strictly authoritative and configure radio element attributes
   useEffect(() => {
-    audioSynth.setEnabled(audioOn);
-  }, [audioOn]);
+    const resolved = resolveChannelAudioState(audioChannel);
+    audioSynth.setEnabled(resolved.synthEnabled);
+  }, [audioChannel]);
+
+  useEffect(() => {
+    const el = radioAudioRef.current;
+    if (!el) return;
+    el.setAttribute('referrerpolicy', 'no-referrer');
+    el.removeAttribute('crossorigin');
+    el.volume = DEFAULT_RADIO_VOLUME;
+    return () => {
+      el.pause();
+      el.removeAttribute('src');
+      try {
+        el.load();
+      } catch {
+        // ignore media reset errors on teardown
+      }
+    };
+  }, []);
 
   // 6-second auto-hiding tap-to-close guide tip when entering the Rally Museum on mobile/touch
   useEffect(() => {
@@ -1322,11 +1348,50 @@ export default function App() {
     setTimeSetting(order[(idx + 1) % order.length]);
   };
 
-  const toggleAudio = (e: React.MouseEvent<HTMLButtonElement>) => {
-    e.currentTarget.blur();
-    const next = audioSynth.toggle();
-    setAudioOn(next);
-  };
+  const handleSelectAudioChannel = useCallback((channelId: AudioChannelId) => {
+    const seq = ++radioSeqRef.current;
+    const resolved = resolveChannelAudioState(channelId);
+    setAudioChannel(channelId);
+    setRadioError(false);
+
+    // Strictly enable MVCCA synth ONLY in 'ambient' mode; silence in 'mute' and all 7 radios
+    audioSynth.setEnabled(resolved.synthEnabled);
+
+    const el = radioAudioRef.current;
+    if (!el) return;
+
+    if (!resolved.isRadio || !resolved.streamUrl) {
+      el.pause();
+      el.removeAttribute('src');
+      try {
+        el.load();
+      } catch {
+        // ignore media reset errors
+      }
+      return;
+    }
+
+    el.setAttribute('referrerpolicy', 'no-referrer');
+    el.removeAttribute('crossorigin');
+    el.volume = resolved.volume;
+    el.src = resolved.streamUrl;
+
+    try {
+      const playPromise = el.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch((err: unknown) => {
+          if (radioSeqRef.current !== seq) return;
+          console.warn('[MVCCA Radio] Playback failed for', resolved.channel.label, err);
+          setRadioError(true);
+        });
+      }
+    } catch (err: unknown) {
+      if (radioSeqRef.current === seq) {
+        console.warn('[MVCCA Radio] Play invocation failed for', resolved.channel.label, err);
+        setRadioError(true);
+      }
+    }
+  }, []);
 
   const cycleDriveMode = async (e: React.MouseEvent<HTMLButtonElement>) => {
     e.currentTarget.blur();
@@ -1993,18 +2058,13 @@ export default function App() {
                     </>
                   )}
 
-                  <button
-                    type="button"
-                    data-testid="btn-toggle-audio"
-                    onClick={toggleAudio}
-                    aria-label={audioOn ? 'Disattiva Audio' : 'Attiva Audio'}
-                    className={`riso-btn px-2.5 py-1.5 text-xs font-extrabold flex items-center gap-1 whitespace-nowrap shrink-0 ${
-                      audioOn ? '!bg-[#4DB870] !text-[#181818]' : ''
-                    }`}
-                  >
-                    {audioOn ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
-                    <span>Audio</span>
-                  </button>
+                  <AudioChannelSelector
+                    activeChannel={audioChannel}
+                    onSelectChannel={handleSelectAudioChannel}
+                    variant="desktop"
+                    themeStyle={themeStyle}
+                    radioError={radioError}
+                  />
 
                   {viewMode === 'island' && (
                     <button
@@ -2780,17 +2840,13 @@ export default function App() {
                       </button>
                     )}
 
-                    <button
-                      type="button"
-                      data-testid="btn-toggle-audio"
-                      onClick={toggleAudio}
-                      aria-label={audioOn ? 'Disattiva Audio' : 'Attiva Audio'}
-                      className={`riso-btn px-1.5 py-1 text-[10px] font-extrabold flex items-center justify-center shrink-0 ${
-                        audioOn ? '!bg-[#4DB870] !text-[#181818]' : ''
-                      }`}
-                    >
-                      {audioOn ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
-                    </button>
+                    <AudioChannelSelector
+                      activeChannel={audioChannel}
+                      onSelectChannel={handleSelectAudioChannel}
+                      variant="mobile"
+                      themeStyle={themeStyle}
+                      radioError={radioError}
+                    />
 
                     <button
                       type="button"
@@ -3662,18 +3718,13 @@ export default function App() {
                     <span>Mappa</span>
                   </button>
                 )}
-                <button
-                  type="button"
-                  data-testid="btn-toggle-audio"
-                  onClick={toggleAudio}
-                  aria-label={audioOn ? 'Disattiva Audio' : 'Attiva Audio'}
-                  className={`riso-btn w-11 py-0.5 px-0.5 flex flex-col items-center justify-center gap-0 text-[7.5px] font-extrabold leading-tight ${
-                    audioOn ? '!bg-[#4DB870] !text-[#181818]' : ''
-                  }`}
-                >
-                  {audioOn ? <Volume2 className="h-3 w-3" /> : <VolumeX className="h-3 w-3" />}
-                  <span>Audio</span>
-                </button>
+                <AudioChannelSelector
+                  activeChannel={audioChannel}
+                  onSelectChannel={handleSelectAudioChannel}
+                  variant="rail"
+                  themeStyle={themeStyle}
+                  radioError={radioError}
+                />
                 <button
                   type="button"
                   data-testid="time-selector"
@@ -4346,6 +4397,17 @@ export default function App() {
           }
         />
       )}
+      <audio
+        ref={radioAudioRef}
+        preload="none"
+        {...({ referrerPolicy: 'no-referrer' } as React.AudioHTMLAttributes<HTMLAudioElement>)}
+        onError={() => {
+          if (resolveChannelAudioState(audioChannel).isRadio) {
+            setRadioError(true);
+          }
+        }}
+        className="hidden"
+      />
     </div>
   );
 }
