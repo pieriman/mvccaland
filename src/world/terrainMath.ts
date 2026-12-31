@@ -966,6 +966,7 @@ export function isTreeLocationClear(x: number, z: number): boolean {
   if (isInsideFootballPitch(x, z, 6.0)) return false;
   if (Math.abs(x - 50) <= 13.5 && z >= 38 && z <= 104) return false; // Relocated Olympic Long Jump
   if (Math.hypot(x - 194, z - 4) < 8.5) return false; // East sunrise sofa bench
+  if (Math.hypot(x - 194, z - 12.2) < 8.0) return false; // East sunrise duo bench
   if (x <= -124 && x >= -198 && z >= 72 && z <= 112) return false; // West Granada cliff & cobble road
   if (z < -158 && distanceToGokartTrack(x, z).dist < 9.5) return false;
   if (Math.abs(x - 24) < 24 && Math.abs(z + 182) < 24) return false;

@@ -4,6 +4,7 @@ import { ThemeStyle } from '../types/config';
 import { LandingObstacle } from './landingSafety';
 import { RISO_HEX, addInkEdges, setInkEdgesVisible } from './materials';
 import { groundHeightAt } from './terrainMath';
+import { SUNRISE_DUO_BENCH_POS, buildSunriseDuoBench } from './sunriseDuoBuilder';
 
 export const SUNRISE_SOFA_POS = { x: 194, z: 4 } as const;
 export const SUNSET_CLIFF_POS = { x: -172, z: 92, topY: 6.1 } as const;
@@ -529,6 +530,29 @@ export function buildCoastalLookouts(
     id: 'sunrise_sofa_bench',
     x: sx,
     z: sz,
+    radius: 3.6,
+  });
+
+  // 1b. Second Sunrise Bench right beside the light-blue sofa (East beach, facing +X)
+  // carrying the faithfully sculpted vintage woman & whiteface clown in exact photo pose!
+  const duoBench = buildSunriseDuoBench(isSoftwareGl, initialTheme);
+  const dx = SUNRISE_DUO_BENCH_POS.x;
+  const dz = SUNRISE_DUO_BENCH_POS.z;
+  const dy = groundHeightAt(dx, dz);
+  duoBench.group.position.set(dx, dy, dz);
+  duoBench.group.rotation.y = Math.PI / 2;
+  group.add(duoBench.group);
+
+  const duoCollider = new CANNON.Body({ mass: 0, type: CANNON.Body.STATIC });
+  duoCollider.addShape(new CANNON.Box(new CANNON.Vec3(2.65, 1.55, 0.95)));
+  duoCollider.position.set(dx, dy + 1.55, dz);
+  duoCollider.quaternion.setFromEuler(0, Math.PI / 2, 0);
+  staticColliders.push(duoCollider);
+
+  obstacleDiscs.push({
+    id: 'sunrise_duo_bench',
+    x: dx,
+    z: dz,
     radius: 3.6,
   });
 
@@ -1102,6 +1126,7 @@ export function buildCoastalLookouts(
     rockMat.color.setHex(r ? 0x9b8e78 : 0x8a7d68);
     rockDarkMat.color.setHex(r ? 0x766c5c : 0x675d4f);
     leafMat.color.setHex(r ? 0x3b7a40 : 0x456b38);
+    duoBench.applyTheme(theme);
     setInkEdgesVisible(group, r);
   };
 
