@@ -3,12 +3,18 @@ import { MultiplayerChatMessage } from '../types/multiplayer';
 import { ThemeStyle } from '../types/config';
 import { MAX_CHAT_LENGTH, QUICK_EMOTES } from '../utils/profanityFilter';
 import { normalizeShirtColor } from '../utils/shirtPalette';
+import { formatUnreadBadge } from '../utils/chatInteraction';
 
 interface MultiplayerChatBoxProps {
   themeStyle: ThemeStyle;
   messages: MultiplayerChatMessage[];
   chatMuted: boolean;
   isOffline: boolean;
+  open?: boolean;
+  onOpenChange?: (nextOpen: boolean) => void;
+  unreadCount?: number;
+  celebrating?: boolean;
+  celebrationKey?: number;
   compact?: boolean;
   railMode?: boolean;
   onToggleMute: () => void;
@@ -18,21 +24,101 @@ interface MultiplayerChatBoxProps {
   ) => { ok: true } | { ok: false; message: string };
 }
 
+interface BurstParticle {
+  x: string;
+  y: string;
+  rot: string;
+  delay: string;
+  glyph?: string;
+  color: string;
+  size: string;
+}
+
+const BURST_PARTICLES: BurstParticle[] = [
+  { x: '-44px', y: '-34px', rot: '-210deg', delay: '0ms', glyph: '✨', color: '#FFB511', size: '14px' },
+  { x: '0px', y: '-50px', rot: '160deg', delay: '20ms', glyph: '🎉', color: '#FF48B0', size: '14px' },
+  { x: '44px', y: '-36px', rot: '220deg', delay: '10ms', glyph: '⭐', color: '#FFB511', size: '13px' },
+  { x: '-56px', y: '-6px', rot: '-140deg', delay: '40ms', color: '#FF48B0', size: '8px' },
+  { x: '56px', y: '-4px', rot: '180deg', delay: '35ms', color: '#0078BF', size: '8px' },
+  { x: '-36px', y: '-46px', rot: '-260deg', delay: '55ms', color: '#4DB870', size: '7px' },
+  { x: '34px', y: '-48px', rot: '240deg', delay: '50ms', color: '#E1392D', size: '7px' },
+  { x: '-42px', y: '24px', rot: '-190deg', delay: '65ms', glyph: '✦', color: '#0078BF', size: '12px' },
+  { x: '44px', y: '24px', rot: '175deg', delay: '60ms', glyph: '✦', color: '#FF48B0', size: '12px' },
+  { x: '-18px', y: '38px', rot: '-120deg', delay: '75ms', color: '#FFB511', size: '7px' },
+  { x: '20px', y: '36px', rot: '150deg', delay: '70ms', color: '#4DB870', size: '7px' },
+  { x: '0px', y: '-30px', rot: '320deg', delay: '90ms', glyph: '💛', color: '#FFB511', size: '12px' },
+];
+
+const ChatConfettiBurst: React.FC<{ burstKey: number }> = ({ burstKey }) => (
+  <span
+    key={burstKey}
+    data-testid="chat-celebration-burst"
+    aria-hidden="true"
+    className="pointer-events-none absolute inset-0 overflow-visible"
+  >
+    {BURST_PARTICLES.map((p, idx) => (
+      <span
+        key={idx}
+        className="mvcca-confetti-piece font-black leading-none"
+        style={
+          {
+            '--burst-x': p.x,
+            '--burst-y': p.y,
+            '--burst-rot': p.rot,
+            animationDelay: p.delay,
+            fontSize: p.size,
+            color: p.color,
+            ...(p.glyph
+              ? {}
+              : {
+                  width: p.size,
+                  height: p.size,
+                  backgroundColor: p.color,
+                  border: '1px solid #181818',
+                }),
+          } as React.CSSProperties
+        }
+      >
+        {p.glyph ?? ''}
+      </span>
+    ))}
+  </span>
+);
+
 export const MultiplayerChatBox: React.FC<MultiplayerChatBoxProps> = ({
   themeStyle,
   messages,
   chatMuted,
   isOffline,
+  open: controlledOpen,
+  onOpenChange,
+  unreadCount = 0,
+  celebrating = false,
+  celebrationKey = 0,
   compact = false,
   railMode = false,
   onToggleMute,
   onSendMessage,
 }) => {
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = controlledOpen ?? internalOpen;
+  const setOpen = (next: boolean) => {
+    if (onOpenChange) {
+      onOpenChange(next);
+    } else {
+      setInternalOpen(next);
+    }
+  };
+
   const [draft, setDraft] = useState('');
   const [alertText, setAlertText] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const isRiso = themeStyle === 'riso';
+
+  const badgeLabel = formatUnreadBadge(unreadCount);
+  const showUnread = !open && !chatMuted && badgeLabel.length > 0;
+  const unreadAriaSuffix =
+    showUnread ? ` (${unreadCount} ${unreadCount === 1 ? 'nuovo messaggio' : 'nuovi messaggi'})` : '';
 
   useEffect(() => {
     if (open && listRef.current) {
@@ -53,62 +139,89 @@ export const MultiplayerChatBox: React.FC<MultiplayerChatBoxProps> = ({
   if (!open) {
     if (railMode) {
       return (
-        <button
-          type="button"
-          data-testid="btn-open-chat"
-          onClick={() => setOpen(true)}
-          aria-label="Apri Chat Online"
-          title="Apri Chat Online"
-          className={`riso-btn pointer-events-auto relative w-11 py-0.5 px-0.5 flex flex-col items-center justify-center gap-0 text-[7.5px] font-extrabold leading-tight ${
-            chatMuted ? 'opacity-65' : ''
-          }`}
-        >
-          <span className="text-[11px] leading-none" aria-hidden="true">{chatMuted ? '🔇' : '💬'}</span>
-          <span>Chat</span>
-          {messages.length > 0 && !chatMuted && (
-            <span className="absolute -top-1 -right-1 px-1 min-w-[13px] h-[13px] flex items-center justify-center bg-[#FF48B0] text-white text-[7.5px] font-black rounded-full">
-              {messages.length > 9 ? '9+' : messages.length}
+        <div className={`relative pointer-events-auto overflow-visible ${celebrating ? 'z-30' : ''}`}>
+          <button
+            type="button"
+            data-testid="btn-open-chat"
+            onClick={() => setOpen(true)}
+            aria-label={`Apri Chat Online${unreadAriaSuffix}`}
+            title={`Apri Chat Online${unreadAriaSuffix}`}
+            className={`riso-btn relative w-11 py-0.5 px-0.5 flex flex-col items-center justify-center gap-0 text-[7.5px] font-extrabold leading-tight ${
+              chatMuted ? 'opacity-65' : ''
+            } ${celebrating ? 'mvcca-chat-party' : ''}`}
+          >
+            <span className="text-[11px] leading-none" aria-hidden="true">
+              {chatMuted ? '🔇' : '💬'}
             </span>
-          )}
-        </button>
+            <span>Chat</span>
+            {showUnread && (
+              <span
+                data-testid="chat-unread-badge"
+                className="mvcca-unread-badge absolute -top-1.5 -right-1.5 px-1 min-w-[15px] h-[15px] flex items-center justify-center bg-[#E1392D] text-white border border-[#181818] text-[8px] font-black rounded-full leading-none tabular-nums shadow-sm"
+              >
+                {badgeLabel}
+              </span>
+            )}
+          </button>
+          {celebrating && <ChatConfettiBurst burstKey={celebrationKey} />}
+        </div>
       );
     }
 
     if (compact) {
       return (
-        <button
-          type="button"
-          data-testid="btn-open-chat"
-          onClick={() => setOpen(true)}
-          aria-label="Apri Chat Online"
-          title="Apri Chat Online"
-          className={`riso-btn pointer-events-auto relative px-1.5 py-1 text-[10px] font-extrabold flex items-center gap-0.5 whitespace-nowrap shrink-0 ${
-            chatMuted ? 'opacity-65' : ''
-          }`}
-        >
-          <span aria-hidden="true">{chatMuted ? '🔇' : '💬'}</span>
-          {messages.length > 0 && !chatMuted && (
-            <span className="tabular-nums text-[9px] font-black text-[#FF48B0]">
-              {messages.length}
-            </span>
-          )}
-        </button>
+        <div className={`relative pointer-events-auto overflow-visible shrink-0 ${celebrating ? 'z-30' : ''}`}>
+          <button
+            type="button"
+            data-testid="btn-open-chat"
+            onClick={() => setOpen(true)}
+            aria-label={`Apri Chat Online${unreadAriaSuffix}`}
+            title={`Apri Chat Online${unreadAriaSuffix}`}
+            className={`riso-btn relative px-1.5 py-1 text-[10px] font-extrabold flex items-center gap-0.5 whitespace-nowrap shrink-0 ${
+              chatMuted ? 'opacity-65' : ''
+            } ${celebrating ? 'mvcca-chat-party' : ''}`}
+          >
+            <span aria-hidden="true">{chatMuted ? '🔇' : '💬'}</span>
+            {showUnread && (
+              <span
+                data-testid="chat-unread-badge"
+                className="mvcca-unread-badge absolute -top-1.5 -right-1.5 px-1 min-w-[15px] h-[15px] flex items-center justify-center bg-[#E1392D] text-white border border-[#181818] text-[8px] font-black rounded-full leading-none tabular-nums shadow-sm"
+              >
+                {badgeLabel}
+              </span>
+            )}
+          </button>
+          {celebrating && <ChatConfettiBurst burstKey={celebrationKey} />}
+        </div>
       );
     }
 
     return (
       <div className="pointer-events-auto flex items-center gap-1.5">
-        <button
-          type="button"
-          data-testid="btn-open-chat"
-          onClick={() => setOpen(true)}
-          className={`cursor-pointer border-[2.5px] border-[#181818] bg-[#FAF7F0] px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-extrabold uppercase tracking-wide text-[#181818] shadow-[3px_3px_0px_#181818] hover:bg-[#FFB511] whitespace-nowrap ${
-            isRiso ? '' : 'rounded-lg'
-          }`}
-          title="Apri Chat Online"
-        >
-          💬 Chat {messages.length > 0 ? `(${messages.length})` : ''}
-        </button>
+        <div className={`relative overflow-visible ${celebrating ? 'z-30' : ''}`}>
+          <button
+            type="button"
+            data-testid="btn-open-chat"
+            onClick={() => setOpen(true)}
+            aria-label={`Apri Chat Online${unreadAriaSuffix}`}
+            className={`relative cursor-pointer border-[2.5px] border-[#181818] bg-[#FAF7F0] px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-extrabold uppercase tracking-wide text-[#181818] shadow-[3px_3px_0px_#181818] hover:bg-[#FFB511] whitespace-nowrap flex items-center gap-1.5 ${
+              isRiso ? '' : 'rounded-lg'
+            } ${celebrating ? 'mvcca-chat-party' : ''}`}
+            title={`Apri Chat Online${unreadAriaSuffix}`}
+          >
+            <span aria-hidden="true">💬</span>
+            <span>Chat</span>
+            {showUnread && (
+              <span
+                data-testid="chat-unread-badge"
+                className="mvcca-unread-badge absolute -top-2 -right-2 px-1.5 min-w-[19px] h-[19px] flex items-center justify-center bg-[#E1392D] text-white border-[2px] border-[#181818] text-[10px] font-black rounded-full leading-none tabular-nums shadow-sm"
+              >
+                {badgeLabel}
+              </span>
+            )}
+          </button>
+          {celebrating && <ChatConfettiBurst burstKey={celebrationKey} />}
+        </div>
         <button
           type="button"
           onClick={onToggleMute}
@@ -128,11 +241,12 @@ export const MultiplayerChatBox: React.FC<MultiplayerChatBoxProps> = ({
       className={`pointer-events-auto ${
         compact || railMode
           ? 'fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[min(320px,calc(100vw-7.5rem))] max-h-[78dvh]'
-          : 'fixed bottom-32 left-3 right-3 sm:static sm:w-80'
+          : 'fixed bottom-32 left-3 right-3 sm:relative sm:bottom-auto sm:left-auto sm:right-auto sm:w-80'
       } z-40 flex flex-col border-[3px] border-[#181818] bg-[#FAF7F0] text-[#181818] shadow-[5px_5px_0px_#181818] ${
         isRiso ? '' : 'rounded-xl'
-      }`}
+      } ${celebrating ? 'ring-4 ring-[#FFB511]' : ''}`}
     >
+      {celebrating && <ChatConfettiBurst burstKey={celebrationKey} />}
       <div className="flex items-center justify-between border-b-[2.5px] border-[#181818] bg-[#181818] px-3 py-2 text-white">
         <span className="text-[11px] font-black uppercase tracking-wider">
           💬 Chat Gruppo {isOffline ? '· Locale' : ''}

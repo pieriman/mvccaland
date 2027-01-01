@@ -309,3 +309,77 @@ body[data-theme="rally"] .riso-squiggle {
   font-weight: 900 !important;
 }
 
+@keyframes mvcca-chat-party {
+  0% {
+    transform: scale(1) rotate(0deg);
+    box-shadow: 0 0 0 0 rgba(255, 72, 176, 0.75);
+  }
+  16% {
+    transform: scale(1.24) rotate(-8deg);
+    box-shadow: 0 0 0 8px rgba(255, 181, 17, 0.55);
+  }
+  32% {
+    transform: scale(1.18) rotate(7deg);
+    box-shadow: 0 0 0 14px rgba(255, 72, 176, 0.25);
+  }
+  48% {
+    transform: scale(1.14) rotate(-4deg);
+    box-shadow: 0 0 0 6px rgba(77, 184, 112, 0.45);
+  }
+  66% {
+    transform: scale(1.06) rotate(3deg);
+    box-shadow: 0 0 0 10px rgba(0, 120, 191, 0.18);
+  }
+  100% {
+    transform: scale(1) rotate(0deg);
+    box-shadow: 0 0 0 0 rgba(255, 72, 176, 0);
+  }
+}
+
+.mvcca-chat-party {
+  animation: mvcca-chat-party 1.25s cubic-bezier(0.2, 0.9, 0.3, 1.2) 1 !important;
+  background-color: #FFB511 !important;
+  color: #181818 !important;
+  border-color: #FF48B0 !important;
+}
+
+@keyframes mvcca-confetti-burst {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(0.4) rotate(0deg);
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(-50% + var(--burst-x, 0px)), calc(-50% + var(--burst-y, -36px))) scale(1.15) rotate(var(--burst-rot, 180deg));
+  }
+}
+
+.mvcca-confetti-piece {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  pointer-events: none;
+  z-index: 60;
+  animation: mvcca-confetti-burst 1.35s cubic-bezier(0.16, 0.88, 0.32, 1) forwards;
+}
+
+@keyframes mvcca-unread-pop {
+  0% {
+    transform: scale(0.3);
+  }
+  65% {
+    transform: scale(1.22);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.mvcca-unread-badge {
+  animation: mvcca-unread-pop 0.28s cubic-bezier(0.22, 1, 0.36, 1) 1;
+}
+
+

@@ -21,9 +21,11 @@ import {
   validateNickname,
 } from '../utils/profanityFilter';
 import { normalizeShirtColor } from '../utils/shirtPalette';
+import { extractOnlineParticipants } from '../utils/chatInteraction';
 
 export interface MultiplayerCallbacks {
   onStatusChange: (status: 'offline' | 'connecting' | 'online', onlineCount: number) => void;
+  onParticipantsChange?: (players: PresencePlayerMeta[]) => void;
   onRemotePose: (pose: RemotePlayerPose) => void;
   onRemoteLeave: (clientId: string) => void;
   onChatMessage: (msg: MultiplayerChatMessage) => void;
@@ -129,11 +131,13 @@ export class MvccaMultiplayerClient {
 
     if (!isSupabaseConfigured()) {
       this.callbacks.onStatusChange('offline', 1);
+      this.callbacks.onParticipantsChange?.(extractOnlineParticipants({}, initialMeta));
       return;
     }
 
     if (this.channel) return;
     this.callbacks.onStatusChange('connecting', 1);
+    this.callbacks.onParticipantsChange?.(extractOnlineParticipants({}, initialMeta));
 
     try {
       if (!this.supabase) {
@@ -158,8 +162,10 @@ export class MvccaMultiplayerClient {
         .on('presence', { event: 'sync' }, () => {
           if (this.disposed || !this.channel) return;
           const state = this.channel.presenceState<PresencePlayerMeta>();
-          this.onlineCount = computeOnlineCount(state);
+          const participants = extractOnlineParticipants(state, this.presenceMeta);
+          this.onlineCount = Math.max(computeOnlineCount(state), participants.length);
           this.callbacks.onStatusChange(this.connected ? 'online' : 'connecting', this.onlineCount);
+          this.callbacks.onParticipantsChange?.(participants);
 
           // Pull bestLapMs from presence metas
           for (const metas of Object.values(state)) {
@@ -237,11 +243,15 @@ export class MvccaMultiplayerClient {
           } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
             this.connected = false;
             this.callbacks.onStatusChange('offline', 1);
+            this.callbacks.onParticipantsChange?.(
+              extractOnlineParticipants({}, this.presenceMeta)
+            );
           }
         });
     } catch {
       this.connected = false;
       this.callbacks.onStatusChange('offline', 1);
+      this.callbacks.onParticipantsChange?.(extractOnlineParticipants({}, this.presenceMeta));
     }
   }
 
@@ -257,7 +267,11 @@ export class MvccaMultiplayerClient {
       this.callbacks.onLeaderboardChange(this.leaderboard);
     }
     if (this.channel && this.connected) {
+      const state = this.channel.presenceState<PresencePlayerMeta>();
+      this.callbacks.onParticipantsChange?.(extractOnlineParticipants(state, nextMeta));
       void this.channel.track(nextMeta).catch(() => {});
+    } else {
+      this.callbacks.onParticipantsChange?.(extractOnlineParticipants({}, nextMeta));
     }
   }
 

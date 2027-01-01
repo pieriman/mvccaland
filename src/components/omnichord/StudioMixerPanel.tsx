@@ -175,7 +175,7 @@ export const StudioMixerPanel: React.FC<Props> = ({
   return (
     <div
       data-testid="omnichord-mixer-section"
-      className={`mt-2.5 p-2.5 sm:p-3 grid grid-cols-1 lg:grid-cols-[auto_1fr] gap-3 items-start ${
+      className={`p-2.5 sm:p-3 grid grid-cols-1 lg:grid-cols-[auto_1fr] gap-3 items-start ${
         isRiso
           ? 'border-2 border-[#181818] bg-[#EFE9DA] dark:bg-[#1E2333]'
           : 'rounded-2xl bg-black/[0.04] dark:bg-white/[0.06] border border-black/10'

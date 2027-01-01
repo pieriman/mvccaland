@@ -44,6 +44,11 @@ export class OmnichordAudioEngine {
   private ctx: AudioContext | null = null;
   private masterLimiter: DynamicsCompressorNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+  private recordDest: MediaStreamAudioDestinationNode | null = null;
+  private mediaRecorder: MediaRecorder | null = null;
+  private recordChunks: Blob[] = [];
+  private recordMimeType = 'audio/webm';
+  private recordExt = 'webm';
 
   // 7 Mixer Channel Buses
   private chordBus: GainNode | null = null;
@@ -129,6 +134,105 @@ export class OmnichordAudioEngine {
 
   public get contextState(): AudioContextState | 'uninitialized' {
     return this.ctx ? this.ctx.state : 'uninitialized';
+  }
+
+  public isRecordingSupported(): boolean {
+    return (
+      typeof window !== 'undefined' &&
+      typeof MediaRecorder !== 'undefined' &&
+      typeof AudioContext !== 'undefined'
+    );
+  }
+
+  public isRecording(): boolean {
+    return this.mediaRecorder !== null && this.mediaRecorder.state === 'recording';
+  }
+
+  public startRecording(): boolean {
+    if (!this.isRecordingSupported()) return false;
+    const ctx = this.unlock();
+    if (!ctx || !this.masterLimiter) return false;
+    if (this.isRecording()) return true;
+
+    try {
+      if (!this.recordDest && typeof ctx.createMediaStreamDestination === 'function') {
+        const dest = ctx.createMediaStreamDestination();
+        this.masterLimiter.connect(dest);
+        this.recordDest = dest;
+      }
+      if (!this.recordDest) return false;
+
+      const candidates = [
+        { mime: 'audio/webm;codecs=opus', ext: 'webm' },
+        { mime: 'audio/webm', ext: 'webm' },
+        { mime: 'audio/ogg;codecs=opus', ext: 'ogg' },
+        { mime: 'audio/mp4', ext: 'm4a' },
+      ];
+      let chosenMime = '';
+      let chosenExt = 'webm';
+      for (const c of candidates) {
+        if (typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(c.mime)) {
+          chosenMime = c.mime;
+          chosenExt = c.ext;
+          break;
+        }
+      }
+
+      const recorder = chosenMime
+        ? new MediaRecorder(this.recordDest.stream, { mimeType: chosenMime })
+        : new MediaRecorder(this.recordDest.stream);
+
+      this.recordChunks = [];
+      this.recordMimeType = chosenMime || recorder.mimeType || 'audio/webm';
+      this.recordExt = chosenExt;
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          this.recordChunks.push(ev.data);
+        }
+      };
+      recorder.start(250);
+      this.mediaRecorder = recorder;
+      return true;
+    } catch {
+      this.mediaRecorder = null;
+      this.recordChunks = [];
+      return false;
+    }
+  }
+
+  public stopRecording(): Promise<{ blob: Blob; mimeType: string; ext: string } | null> {
+    const rec = this.mediaRecorder;
+    if (!rec) return Promise.resolve(null);
+    this.mediaRecorder = null;
+
+    if (rec.state === 'inactive') {
+      const blob =
+        this.recordChunks.length > 0
+          ? new Blob(this.recordChunks, { type: this.recordMimeType })
+          : null;
+      this.recordChunks = [];
+      return Promise.resolve(
+        blob ? { blob, mimeType: this.recordMimeType, ext: this.recordExt } : null
+      );
+    }
+
+    return new Promise((resolve) => {
+      const finish = () => {
+        const blob =
+          this.recordChunks.length > 0
+            ? new Blob(this.recordChunks, { type: this.recordMimeType })
+            : null;
+        this.recordChunks = [];
+        resolve(blob ? { blob, mimeType: this.recordMimeType, ext: this.recordExt } : null);
+      };
+      rec.onstop = finish;
+      rec.onerror = () => finish();
+      try {
+        rec.stop();
+      } catch {
+        finish();
+      }
+    });
   }
 
   public unlock(): AudioContext | null {
@@ -1360,6 +1464,143 @@ export class OmnichordAudioEngine {
     this.totalDrumStepsPlayed++;
   }
 
+  /**
+   * Sample-accurate scheduled melody note for the Chord-Locked Piano Roll.
+   * Routes through keyboardBus so mixer volume and keyboard FX rack apply cleanly.
+   */
+  public playMelodyNote(
+    freq: number,
+    durationSec: number,
+    whenSec?: number,
+    instrumentId?: StrumInstrumentId
+  ): void {
+    const ctx = this.unlock();
+    if (!ctx || !this.keyboardBus || !Number.isFinite(freq) || freq <= 0) return;
+
+    const inst = instrumentId ?? this.keyboardInstrument;
+    const t = whenSec !== undefined ? Math.max(ctx.currentTime, whenSec) : ctx.currentTime;
+    const dur = Math.max(0.08, Math.min(1.6, durationSec));
+
+    const gain = ctx.createGain();
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    const osc1 = ctx.createOscillator();
+    const osc2 = ctx.createOscillator();
+    const osc2Gain = ctx.createGain();
+
+    if (inst === 'modular_bass') {
+      osc1.type = 'sawtooth';
+      osc1.frequency.setValueAtTime(freq, t);
+      osc2.type = 'square';
+      osc2.frequency.setValueAtTime(freq * 0.5, t);
+      osc2Gain.gain.value = 0.34;
+      lp.Q.value = 4.6;
+      lp.frequency.setValueAtTime(Math.min(6200, freq * 5.8), t);
+      lp.frequency.exponentialRampToValueAtTime(Math.max(220, freq * 1.4), t + dur);
+    } else if (inst === 'chiptune') {
+      osc1.type = 'square';
+      osc1.frequency.setValueAtTime(freq, t);
+      osc2.type = 'square';
+      osc2.frequency.setValueAtTime(freq * 2, t);
+      osc2Gain.gain.value = 0.16;
+      lp.Q.value = 0.8;
+      lp.frequency.setValueAtTime(5200, t);
+    } else if (inst === 'organ') {
+      osc1.type = 'triangle';
+      osc1.frequency.setValueAtTime(freq, t);
+      osc2.type = 'sine';
+      osc2.frequency.setValueAtTime(freq * 2, t);
+      osc2Gain.gain.value = 0.32;
+      lp.Q.value = 0.7;
+      lp.frequency.setValueAtTime(3400, t);
+    } else if (inst === 'guitar') {
+      osc1.type = 'triangle';
+      osc1.frequency.setValueAtTime(freq, t);
+      osc2.type = 'sawtooth';
+      osc2.frequency.setValueAtTime(freq, t);
+      osc2.detune.setValueAtTime(3, t);
+      osc2Gain.gain.setValueAtTime(0.42, t);
+      osc2Gain.gain.exponentialRampToValueAtTime(0.02, t + Math.min(0.14, dur));
+      lp.Q.value = 1.0;
+      lp.frequency.setValueAtTime(4200, t);
+    } else if (inst === 'kid_pad') {
+      osc1.type = 'triangle';
+      osc1.frequency.setValueAtTime(freq, t);
+      osc1.detune.setValueAtTime(-6, t);
+      osc2.type = 'sawtooth';
+      osc2.frequency.setValueAtTime(freq, t);
+      osc2.detune.setValueAtTime(6, t);
+      osc2Gain.gain.value = 0.25;
+      lp.Q.value = 1.1;
+      lp.frequency.setValueAtTime(1100, t);
+      lp.frequency.exponentialRampToValueAtTime(2800, t + Math.min(0.12, dur * 0.5));
+    } else if (inst === 'ondes_martenot' || inst === 'tape_wobble') {
+      osc1.type = 'sine';
+      osc1.frequency.setValueAtTime(freq, t);
+      osc2.type = 'triangle';
+      osc2.frequency.setValueAtTime(freq, t);
+      osc2Gain.gain.value = 0.34;
+      lp.Q.value = 1.2;
+      lp.frequency.setValueAtTime(2400, t);
+    } else if (inst === 'vibraphone') {
+      osc1.type = 'sine';
+      osc1.frequency.setValueAtTime(freq, t);
+      osc2.type = 'sine';
+      osc2.frequency.setValueAtTime(freq * 2.756, t);
+      osc2Gain.gain.setValueAtTime(0.28, t);
+      osc2Gain.gain.exponentialRampToValueAtTime(0.001, t + Math.min(0.32, dur));
+      lp.Q.value = 0.7;
+      lp.frequency.setValueAtTime(6400, t);
+    } else if (inst === 'rhodes') {
+      osc1.type = 'sine';
+      osc1.frequency.setValueAtTime(freq, t);
+      osc2.type = 'sine';
+      osc2.frequency.setValueAtTime(freq * 4, t);
+      osc2Gain.gain.setValueAtTime(0.2, t);
+      osc2Gain.gain.exponentialRampToValueAtTime(0.001, t + Math.min(0.11, dur));
+      lp.Q.value = 0.7;
+      lp.frequency.setValueAtTime(4800, t);
+    } else {
+      // Classic crystalline harp
+      osc1.type = 'sine';
+      osc1.frequency.setValueAtTime(freq, t);
+      osc2.type = 'triangle';
+      osc2.frequency.setValueAtTime(freq * 2, t);
+      osc2Gain.gain.setValueAtTime(0.28, t);
+      osc2Gain.gain.exponentialRampToValueAtTime(0.001, t + Math.min(0.15, dur));
+      lp.Q.value = 0.7;
+      lp.frequency.setValueAtTime(5600, t);
+    }
+
+    const peak = inst === 'chiptune' ? 0.14 : inst === 'modular_bass' ? 0.22 : 0.24;
+    gain.gain.setValueAtTime(0.0005, t);
+    gain.gain.linearRampToValueAtTime(peak, t + 0.007);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+
+    osc1.connect(lp);
+    osc2.connect(osc2Gain);
+    osc2Gain.connect(lp);
+    lp.connect(gain);
+    gain.connect(this.keyboardBus);
+
+    osc1.onended = () => {
+      try {
+        osc1.disconnect();
+        osc2.disconnect();
+        osc2Gain.disconnect();
+        lp.disconnect();
+        gain.disconnect();
+      } catch {
+        // ignore
+      }
+    };
+
+    osc1.start(t);
+    osc2.start(t);
+    osc1.stop(t + dur + 0.02);
+    osc2.stop(t + dur + 0.02);
+  }
+
   private synthKick(
     ctx: AudioContext,
     dest: AudioNode,
@@ -1372,19 +1613,32 @@ export class OmnichordAudioEngine {
     osc.type = genre === 'lofi_hiphop' ? 'triangle' : 'sine';
 
     const startFreq =
-      genre === 'electro_techno'
-        ? 168
-        : genre === 'synthpop_80s'
-          ? 148
-          : genre === 'bossa_nova'
-            ? 96
-            : 118;
-    const endFreq = genre === 'bossa_nova' ? 52 : genre === 'electro_techno' ? 42 : 46;
+      genre === 'psytrance'
+        ? 196
+        : genre === 'electro_techno' || genre === 'dance_hype'
+          ? 168
+          : genre === 'synthpop_80s'
+            ? 148
+            : genre === 'bossa_nova'
+              ? 96
+              : 118;
+    const endFreq = genre === 'bossa_nova' ? 52 : genre === 'psytrance' ? 40 : genre === 'electro_techno' || genre === 'dance_hype' ? 42 : 46;
     const decay =
-      genre === 'electro_techno' ? 0.24 : genre === 'bossa_nova' ? 0.2 : genre === 'lofi_hiphop' ? 0.26 : 0.22;
+      genre === 'psytrance'
+        ? 0.19
+        : genre === 'electro_techno' || genre === 'dance_hype'
+          ? 0.24
+          : genre === 'bossa_nova'
+            ? 0.2
+            : genre === 'lofi_hiphop' || genre === 'downtempo'
+              ? 0.27
+              : 0.22;
 
     osc.frequency.setValueAtTime(startFreq, t);
-    osc.frequency.exponentialRampToValueAtTime(endFreq, t + (genre === 'bossa_nova' ? 0.055 : 0.075));
+    osc.frequency.exponentialRampToValueAtTime(
+      endFreq,
+      t + (genre === 'psytrance' ? 0.05 : genre === 'bossa_nova' ? 0.055 : 0.075)
+    );
 
     gain.gain.setValueAtTime(0.001, t);
     gain.gain.linearRampToValueAtTime(0.46 * vel, t + 0.003);
@@ -1413,13 +1667,13 @@ export class OmnichordAudioEngine {
   ): void {
     if (!this.noiseBuffer) return;
 
-    const decay = genre === 'synthpop_80s' ? 0.2 : genre === 'lofi_hiphop' ? 0.15 : 0.14;
+    const decay = genre === 'synthpop_80s' ? 0.2 : genre === 'lofi_hiphop' || genre === 'downtempo' ? 0.16 : 0.14;
     const noise = ctx.createBufferSource();
     noise.buffer = this.noiseBuffer;
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(genre === 'lofi_hiphop' ? 1450 : 2100, t);
+    filter.frequency.setValueAtTime(genre === 'lofi_hiphop' || genre === 'downtempo' ? 1450 : 2150, t);
     filter.Q.value = genre === 'synthpop_80s' ? 0.7 : 1.05;
 
     const nGain = ctx.createGain();
@@ -1534,9 +1788,9 @@ export class OmnichordAudioEngine {
     src.buffer = this.noiseBuffer;
     const hp = ctx.createBiquadFilter();
     hp.type = 'highpass';
-    hp.frequency.setValueAtTime(genre === 'lofi_hiphop' ? 5400 : 7600, t);
+    hp.frequency.setValueAtTime(genre === 'lofi_hiphop' || genre === 'downtempo' ? 5400 : genre === 'psytrance' ? 8400 : 7600, t);
 
-    const dur = open ? 0.21 : genre === 'lofi_hiphop' ? 0.045 : 0.052;
+    const dur = open ? 0.21 : genre === 'psytrance' ? 0.038 : genre === 'lofi_hiphop' || genre === 'downtempo' ? 0.048 : 0.052;
     const gain = ctx.createGain();
     gain.gain.setValueAtTime((open ? 0.14 : 0.115) * vel, t);
     gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
@@ -1647,6 +1901,21 @@ export class OmnichordAudioEngine {
     this.thereminVibDepth = null;
     this.thereminVoiceGain = null;
     this.thereminReverbSend = null;
+    if (this.mediaRecorder && this.mediaRecorder.state !== 'inactive') {
+      try {
+        this.mediaRecorder.stop();
+      } catch {
+        // ignore
+      }
+    }
+    this.mediaRecorder = null;
+    this.recordChunks = [];
+    try {
+      this.recordDest?.disconnect();
+    } catch {
+      // ignore
+    }
+    this.recordDest = null;
     this.masterLimiter = null;
     this.noiseBuffer = null;
   }

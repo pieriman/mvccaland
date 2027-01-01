@@ -1,15 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Copy,
   Drum,
+  Grid3x3,
   Hand,
+  ListMusic,
+  Mic,
+  Minus,
   Music,
   Play,
+  Plus,
   RotateCcw,
   Sliders,
   Sparkles,
   Square,
-  Trash2,
   Volume2,
   X,
 } from 'lucide-react';
@@ -28,7 +31,6 @@ import {
 } from '../games/omnichordChords';
 import {
   CHORD_SEQUENCE_PRESETS,
-  CUSTOM_ROLL_TRACKS,
   ChordStepDuration,
   CustomRollTrackId,
   DEFAULT_KEYBOARD_FX,
@@ -37,7 +39,6 @@ import {
   DEFAULT_MIXER_VOLUMES,
   DEFAULT_STRUM_FX,
   DEFAULT_STRUM_INSTRUMENT,
-  DRUM_GENRE_PATTERNS,
   DRUM_INHERIT_ID,
   DRUM_PAUSE_ID,
   DrumGenreId,
@@ -77,11 +78,36 @@ import {
   sixteenthDurationSec,
   toggleCustomRollCell,
 } from '../games/omnichordSequencer';
+import {
+  exportSongToMidi,
+  genrePatternToCustomRoll,
+  importMidiToSong,
+  makeQuickDrumFill,
+  parseImportedSongJson,
+  songToExportJson,
+} from '../games/omnichordExport';
+import {
+  ChordLockGrid,
+  MelodyPresetId,
+  cloneChordLockGrid,
+  createEmptyChordLockGrid,
+  createMelodyPresetGrid,
+  resolveChordLockRows,
+  sanitizeChordLockGrid,
+  toggleChordLockCell,
+} from '../games/omnichordPianoRoll';
+import { renderSongToWavBlob } from '../games/omnichordWav';
 import { OmnichordAudioEngine } from '../games/omnichordAudioEngine';
 import { ThereminPad } from './omnichord/ThereminPad';
 import { PianoStudioSection } from './omnichord/PianoStudioSection';
 import { SongSequencerSection } from './omnichord/SongSequencerSection';
 import { StudioMixerPanel } from './omnichord/StudioMixerPanel';
+import { DrumMachineSection } from './omnichord/DrumMachineSection';
+import { ChordLockPianoRollSection } from './omnichord/ChordLockPianoRollSection';
+import {
+  StudioExportImportPanel,
+  StudioIoFeedback,
+} from './omnichord/StudioExportImportPanel';
 
 interface Props {
   themeStyle: ThemeStyle;
@@ -89,6 +115,46 @@ interface Props {
 }
 
 type TouchLayoutMode = 'two_hands' | 'one_hand';
+type StudioTabId = 'play' | 'compose' | 'roll' | 'drums' | 'mixer';
+type PlaySubView = 'keyboard' | 'theremin' | 'both';
+
+const STUDIO_TABS: readonly { id: StudioTabId; label: string; shortLabel: string }[] = [
+  { id: 'play', label: 'Suona', shortLabel: 'Suona' },
+  { id: 'compose', label: 'Componi', shortLabel: 'Componi' },
+  { id: 'roll', label: 'Piano Roll', shortLabel: 'Roll' },
+  { id: 'drums', label: 'Batteria', shortLabel: 'Drum' },
+  { id: 'mixer', label: 'Mixer & File', shortLabel: 'Mixer' },
+];
+
+function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  window.setTimeout(() => {
+    a.remove();
+    URL.revokeObjectURL(url);
+  }, 500);
+}
+
+function safeFileSlug(name: string): string {
+  return (
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/gi, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 40) || 'omnichord-brano'
+  );
+}
+
+function formatRecordTimer(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
 
 const QUALITY_ROWS: { quality: ChordQuality; label: string }[] = [
   { quality: 'major', label: 'Major' },
@@ -172,6 +238,24 @@ export const OmnichordModal: React.FC<Props> = ({ themeStyle, onClose }) => {
   const [savedSongs, setSavedSongs] = useState<SavedSongRecord[]>(loadSavedSongsFromStorage);
   const [activeSongId, setActiveSongId] = useState<string | null>(null);
 
+  // Studio Tab Navigation, Sub-view, Live Audio Recording & I/O Feedback
+  const [activeTab, setActiveTab] = useState<StudioTabId>('play');
+  const [playSubView, setPlaySubView] = useState<PlaySubView>('keyboard');
+  const [isRecording, setIsRecording] = useState(false);
+  const [isExportingWav, setIsExportingWav] = useState(false);
+  const [recordElapsedSec, setRecordElapsedSec] = useState(0);
+  const [ioFeedback, setIoFeedback] = useState<StudioIoFeedback | null>(null);
+  const [stampToast, setStampToast] = useState<string | null>(null);
+  const recordTimerRef = useRef<number | null>(null);
+  const stampToastTimerRef = useRef<number | null>(null);
+  const isRecordingRef = useRef(false);
+  isRecordingRef.current = isRecording;
+
+  // Chord-Locked Melody Piano Roll State
+  const [melodyEnabled, setMelodyEnabled] = useState(false);
+  const [melodyInstrument, setMelodyInstrument] = useState<StrumInstrumentId>('harp');
+  const [melodyGrid, setMelodyGrid] = useState<ChordLockGrid>(() => createMelodyPresetGrid('arp_up'));
+
   // Zero-lag DOM & Audio Refs
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const strumRef = useRef<HTMLDivElement | null>(null);
@@ -182,6 +266,8 @@ export const OmnichordModal: React.FC<Props> = ({ themeStyle, onClose }) => {
   const beatLedRef = useRef<HTMLSpanElement | null>(null);
   const rollStepDotRefs = useRef<Array<HTMLSpanElement | null>>([]);
   const lastLitRollStepRef = useRef<number | null>(null);
+  const melodyStepDotRefs = useRef<Array<HTMLSpanElement | null>>([]);
+  const lastLitMelodyStepRef = useRef<number | null>(null);
 
   const isStrummingRef = useRef(false);
   const activeStrumPointerRef = useRef<number | null>(null);
@@ -218,6 +304,12 @@ export const OmnichordModal: React.FC<Props> = ({ themeStyle, onClose }) => {
   songPlayingRef.current = songPlaying;
   const timelineRef = useRef(timeline);
   timelineRef.current = timeline;
+  const melodyEnabledRef = useRef(melodyEnabled);
+  melodyEnabledRef.current = melodyEnabled;
+  const melodyInstrumentRef = useRef(melodyInstrument);
+  melodyInstrumentRef.current = melodyInstrument;
+  const melodyGridRef = useRef(melodyGrid);
+  melodyGridRef.current = melodyGrid;
 
   const activeDrumPattern = useMemo(
     () => drumPatterns.find((p) => p.id === selectedDrumPatternId) ?? drumPatterns[0],
@@ -355,6 +447,27 @@ export const OmnichordModal: React.FC<Props> = ({ themeStyle, onClose }) => {
     }
   }, []);
 
+  const highlightMelodyStepDom = useCallback((step16: number | null) => {
+    const prev = lastLitMelodyStepRef.current;
+    if (prev !== null && prev !== step16) {
+      const prevEl = melodyStepDotRefs.current[prev];
+      if (prevEl) {
+        prevEl.style.backgroundColor = '';
+        prevEl.style.color = '';
+        prevEl.style.transform = '';
+      }
+    }
+    lastLitMelodyStepRef.current = step16;
+    if (step16 !== null) {
+      const el = melodyStepDotRefs.current[step16];
+      if (el) {
+        el.style.backgroundColor = '#0078BF';
+        el.style.color = '#FAF7F0';
+        el.style.transform = 'scale(1.12)';
+      }
+    }
+  }, []);
+
   const stopClockIfIdle = useCallback(() => {
     if (!drumEnabledRef.current && !songPlayingRef.current) {
       if (clockTimerRef.current !== null) {
@@ -363,8 +476,9 @@ export const OmnichordModal: React.FC<Props> = ({ themeStyle, onClose }) => {
       }
       clearScheduledUiTimers();
       highlightRollStepDom(null);
+      highlightMelodyStepDom(null);
     }
-  }, [clearScheduledUiTimers, highlightRollStepDom]);
+  }, [clearScheduledUiTimers, highlightMelodyStepDom, highlightRollStepDom]);
 
   const ensureClockRunning = useCallback(
     (phaseMode: 'fresh' | 'sync_bar' | 'keep' = 'keep') => {
@@ -459,6 +573,27 @@ export const OmnichordModal: React.FC<Props> = ({ themeStyle, onClose }) => {
                 uiTimersRef.current.add(tid);
               }
 
+              // Chord-Locked Melody Piano Roll (synced to segment's active chord)
+              if (melodyEnabledRef.current) {
+                const melChord = chordById.get(seg.chordId) ?? chordBank[0];
+                const lockedRows = resolveChordLockRows(melChord);
+                const mGrid = melodyGridRef.current;
+                const mStep = cursor.drumStep16;
+                const mDur = Math.max(0.14, sixteenthDurationSec(curBpm) * 1.45);
+                for (let r = 0; r < lockedRows.length; r++) {
+                  if (mGrid[r]?.[mStep]) {
+                    audio.playMelodyNote(lockedRows[r].freq, mDur, baseTime, melodyInstrumentRef.current);
+                  }
+                }
+                const mDelayMs = Math.max(0, Math.round((baseTime - now) * 1000));
+                const mTid = window.setTimeout(() => {
+                  uiTimersRef.current.delete(mTid);
+                  if (!songPlayingRef.current) return;
+                  highlightMelodyStepDom(mStep);
+                }, mDelayMs);
+                uiTimersRef.current.add(mTid);
+              }
+
               // Synced Drum Audio (plays only while Drum Play is ON and segment isn't 'pause')
               if (drumEnabledRef.current && seg.resolvedDrumPatternId !== DRUM_PAUSE_ID) {
                 const slot =
@@ -502,10 +637,28 @@ export const OmnichordModal: React.FC<Props> = ({ themeStyle, onClose }) => {
             }
           } else if (drumEnabledRef.current) {
             // Standalone Synced Drum Mode (before starting Chords, or after stopping Chords)
+            const step16 = step % 16;
+            if (melodyEnabledRef.current) {
+              const lockedRows = resolveChordLockRows(selectedChordRef.current);
+              const mGrid = melodyGridRef.current;
+              const mDur = Math.max(0.14, sixteenthDurationSec(curBpm) * 1.45);
+              for (let r = 0; r < lockedRows.length; r++) {
+                if (mGrid[r]?.[step16]) {
+                  audio.playMelodyNote(lockedRows[r].freq, mDur, baseTime, melodyInstrumentRef.current);
+                }
+              }
+              const mDelayMs = Math.max(0, Math.round((baseTime - now) * 1000));
+              const mTid = window.setTimeout(() => {
+                uiTimersRef.current.delete(mTid);
+                if (!drumEnabledRef.current) return;
+                highlightMelodyStepDom(step16);
+              }, mDelayMs);
+              uiTimersRef.current.add(mTid);
+            }
+
             const slot =
               patterns.find((p) => p.id === selectedDrumPatternIdRef.current) ?? patterns[0];
             if (slot) {
-              const step16 = step % 16;
               const pat = getDrumGenrePattern(slot.genre);
               const swingOffset = getStepSwingOffsetSec(
                 step16,
@@ -542,7 +695,7 @@ export const OmnichordModal: React.FC<Props> = ({ themeStyle, onClose }) => {
       scheduleTick();
       clockTimerRef.current = window.setInterval(scheduleTick, LOOKAHEAD_MS);
     },
-    [chordBank, chordById, flashBeatLed, getEngine, highlightRollStepDom, stopClockIfIdle]
+    [chordBank, chordById, flashBeatLed, getEngine, highlightMelodyStepDom, highlightRollStepDom, stopClockIfIdle]
   );
 
   useEffect(() => {
@@ -649,6 +802,44 @@ export const OmnichordModal: React.FC<Props> = ({ themeStyle, onClose }) => {
       selectedDrumPatternIdRef.current = fallback;
       setSelectedDrumPatternId(fallback);
     }
+  };
+
+  const handleRenameDrumPattern = (id: string, name: string) => {
+    const clean = name.trim().slice(0, 28);
+    if (!clean) return;
+    setDrumPatterns((prev) => {
+      const next = prev.map((p) => (p.id === id ? { ...p, name: clean } : p));
+      drumPatternsRef.current = next;
+      return next;
+    });
+  };
+
+  const handleCopyGenreToRoll = (genreId: DrumGenreId) => {
+    getEngine().unlock();
+    const grid = genrePatternToCustomRoll(genreId);
+    setDrumPatterns((prev) => {
+      const next = prev.map((p) =>
+        p.id === selectedDrumPatternId
+          ? { ...p, genre: 'custom_roll' as DrumGenreId, customGrid: grid }
+          : p
+      );
+      drumPatternsRef.current = next;
+      return next;
+    });
+  };
+
+  const handleApplyQuickFill = (kind: 'four_on_floor' | 'backbeat' | 'syncopated') => {
+    getEngine().unlock();
+    const grid = makeQuickDrumFill(kind);
+    setDrumPatterns((prev) => {
+      const next = prev.map((p) =>
+        p.id === selectedDrumPatternId
+          ? { ...p, genre: 'custom_roll' as DrumGenreId, customGrid: grid }
+          : p
+      );
+      drumPatternsRef.current = next;
+      return next;
+    });
   };
 
   // ============================================================================
@@ -837,6 +1028,42 @@ export const OmnichordModal: React.FC<Props> = ({ themeStyle, onClose }) => {
         return { ...item, blocks: [...item.blocks, nextBlock] };
       })
     );
+  };
+
+  const handleQuickAddChord = (
+    chordId: string,
+    duration: ChordStepDuration,
+    targetGroupUid: string | null
+  ) => {
+    const newBlock: SongSingleItem = {
+      kind: 'block',
+      uid: nextUid('blk'),
+      chordId,
+      duration,
+      drumPatternId: DRUM_INHERIT_ID,
+    };
+    if (targetGroupUid) {
+      updateTimeline((prev) =>
+        prev.map((item) =>
+          item.kind === 'loop' && item.uid === targetGroupUid
+            ? { ...item, blocks: [...item.blocks, newBlock] }
+            : item
+        )
+      );
+    } else if (timelineRef.current.length < MAX_TIMELINE_ITEMS) {
+      updateTimeline((prev) => [...prev, newBlock]);
+    }
+  };
+
+  const handleQuickStampChordToTimeline = () => {
+    const chord = selectedChordRef.current;
+    handleQuickAddChord(chord.id, draftDuration, null);
+    setStampToast(`+ ${chord.name} (${draftDuration})`);
+    if (stampToastTimerRef.current !== null) window.clearTimeout(stampToastTimerRef.current);
+    stampToastTimerRef.current = window.setTimeout(() => {
+      stampToastTimerRef.current = null;
+      setStampToast(null);
+    }, 1400);
   };
 
   // ============================================================================
@@ -1163,6 +1390,9 @@ export const OmnichordModal: React.FC<Props> = ({ themeStyle, onClose }) => {
       })),
       selectedDrumPatternId,
       timeline: JSON.parse(JSON.stringify(timeline)) as SongTimelineItem[],
+      melodyEnabled,
+      melodyInstrument,
+      melodyGrid: cloneChordLockGrid(melodyGrid),
     };
     const nextList = [record, ...savedSongs];
     setSavedSongs(nextList);
@@ -1197,6 +1427,19 @@ export const OmnichordModal: React.FC<Props> = ({ themeStyle, onClose }) => {
     selectedDrumPatternIdRef.current = targetDrumId;
     setTimeline(clonedTimeline);
     timelineRef.current = clonedTimeline;
+    if (typeof song.melodyEnabled === 'boolean') {
+      setMelodyEnabled(song.melodyEnabled);
+      melodyEnabledRef.current = song.melodyEnabled;
+    }
+    if (song.melodyInstrument) {
+      setMelodyInstrument(song.melodyInstrument);
+      melodyInstrumentRef.current = song.melodyInstrument;
+    }
+    if (song.melodyGrid) {
+      const nextGrid = sanitizeChordLockGrid(song.melodyGrid);
+      setMelodyGrid(nextGrid);
+      melodyGridRef.current = nextGrid;
+    }
     setActiveSongId(song.id);
 
     if (songPlayingRef.current) {
@@ -1211,6 +1454,321 @@ export const OmnichordModal: React.FC<Props> = ({ themeStyle, onClose }) => {
     if (activeSongId === songId) setActiveSongId(null);
   };
 
+  const buildCurrentSongSnapshot = useCallback(
+    (overrideName?: string): SavedSongRecord => {
+      const existing = savedSongs.find((s) => s.id === activeSongId);
+      return {
+        id: activeSongId ?? `song-${Date.now()}`,
+        name: overrideName ?? existing?.name ?? 'Progetto Omnichord',
+        savedAt: new Date().toISOString(),
+        bpm: bpmRef.current,
+        fxMode,
+        fxDrive,
+        fxTone,
+        strumInstrument,
+        keyboardInstrument,
+        keyboardOctave,
+        keyboardFx: { ...keyboardFx },
+        mixer: { ...mixer },
+        drumPatterns: drumPatterns.map((p) => ({
+          ...p,
+          customGrid: cloneCustomRollGrid(p.customGrid),
+        })),
+        selectedDrumPatternId,
+        timeline: JSON.parse(JSON.stringify(timeline)) as SongTimelineItem[],
+        melodyEnabled,
+        melodyInstrument,
+        melodyGrid: cloneChordLockGrid(melodyGrid),
+      };
+    },
+    [
+      activeSongId,
+      drumPatterns,
+      fxDrive,
+      fxMode,
+      fxTone,
+      keyboardFx,
+      keyboardInstrument,
+      keyboardOctave,
+      melodyEnabled,
+      melodyGrid,
+      melodyInstrument,
+      mixer,
+      savedSongs,
+      selectedDrumPatternId,
+      strumInstrument,
+      timeline,
+    ]
+  );
+
+  // Clean up recording timer & stamp toast on unmount
+  useEffect(() => {
+    return () => {
+      if (recordTimerRef.current !== null) {
+        window.clearInterval(recordTimerRef.current);
+        recordTimerRef.current = null;
+      }
+      if (stampToastTimerRef.current !== null) {
+        window.clearTimeout(stampToastTimerRef.current);
+        stampToastTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const stopRecordingInternal = useCallback(async (download: boolean) => {
+    if (recordTimerRef.current !== null) {
+      window.clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+    setIsRecording(false);
+    isRecordingRef.current = false;
+    setRecordElapsedSec(0);
+    const eng = engineRef.current;
+    if (!eng || !eng.isRecording()) return;
+    const result = await eng.stopRecording();
+    if (download && result && result.blob.size > 0) {
+      const slug = safeFileSlug(
+        savedSongs.find((s) => s.id === activeSongId)?.name ?? 'omnichord-registrazione'
+      );
+      triggerBlobDownload(result.blob, `${slug}-${Date.now()}.${result.ext}`);
+      setIoFeedback({
+        kind: 'success',
+        message: `Registrazione salvata (${result.ext.toUpperCase()}).`,
+      });
+    }
+  }, [activeSongId, savedSongs]);
+
+  const handleToggleRecord = async () => {
+    if (isRecordingRef.current) {
+      await stopRecordingInternal(true);
+      return;
+    }
+    const eng = getEngine();
+    eng.unlock();
+    if (!eng.isRecordingSupported()) {
+      setIoFeedback({
+        kind: 'error',
+        message: 'La registrazione audio live non è supportata da questo browser.',
+      });
+      return;
+    }
+    const started = eng.startRecording();
+    if (!started) {
+      setIoFeedback({
+        kind: 'error',
+        message: 'Impossibile avviare la registrazione audio. Tocca un tasto o Play e riprova.',
+      });
+      return;
+    }
+    setIsRecording(true);
+    isRecordingRef.current = true;
+    setRecordElapsedSec(0);
+    setIoFeedback(null);
+    const startedAt = Date.now();
+    recordTimerRef.current = window.setInterval(() => {
+      setRecordElapsedSec(Math.floor((Date.now() - startedAt) / 1000));
+    }, 500);
+  };
+
+  const handleExportJson = () => {
+    const snap = buildCurrentSongSnapshot();
+    const json = songToExportJson(snap);
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    triggerBlobDownload(blob, `${safeFileSlug(snap.name)}.omnichord.json`);
+    setIoFeedback({
+      kind: 'success',
+      message: `Progetto "${snap.name}" esportato in JSON.`,
+    });
+  };
+
+  const handleImportJsonFile = async (file: File) => {
+    try {
+      const text = await file.text();
+      const validChordIds = new Set(chordBank.map((c) => c.id));
+      const res = parseImportedSongJson(text, validChordIds);
+      if (!res.ok) {
+        setIoFeedback({ kind: 'error', message: res.error });
+        return;
+      }
+      handleLoadSong(res.song);
+      setIoFeedback({
+        kind: 'success',
+        message: `Progetto "${res.song.name}" importato (${res.song.timeline.length} sezioni, ${res.song.bpm} BPM).`,
+      });
+      setActiveTab('compose');
+    } catch {
+      setIoFeedback({ kind: 'error', message: 'Errore nella lettura del file JSON.' });
+    }
+  };
+
+  const handleExportMidi = () => {
+    const snap = buildCurrentSongSnapshot();
+    if (snap.timeline.length === 0) {
+      setIoFeedback({
+        kind: 'error',
+        message: 'La timeline è vuota: aggiungi almeno un accordo prima di esportare MIDI.',
+      });
+      return;
+    }
+    const bytes = exportSongToMidi(snap, chordBank);
+    const blob = new Blob([bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer], {
+      type: 'audio/midi',
+    });
+    triggerBlobDownload(blob, `${safeFileSlug(snap.name)}.mid`);
+    setIoFeedback({
+      kind: 'success',
+      message: `File MIDI "${safeFileSlug(snap.name)}.mid" esportato (${snap.bpm} BPM, accordi + batteria).`,
+    });
+  };
+
+  const handleImportMidiFile = async (file: File) => {
+    try {
+      const buf = await file.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      const res = importMidiToSong(bytes, chordBank, file.name);
+      if (!res.ok) {
+        setIoFeedback({ kind: 'error', message: res.error });
+        return;
+      }
+      getEngine().unlock();
+      bpmRef.current = res.bpm;
+      setBpm(res.bpm);
+      timelineRef.current = res.timeline;
+      setTimeline(res.timeline);
+      setActiveSongId(null);
+
+      if (res.customDrumGrid) {
+        const activeId = selectedDrumPatternIdRef.current;
+        setDrumPatterns((prev) => {
+          const next = prev.map((p) =>
+            p.id === activeId
+              ? { ...p, genre: 'custom_roll' as DrumGenreId, customGrid: res.customDrumGrid! }
+              : p
+          );
+          drumPatternsRef.current = next;
+          return next;
+        });
+      }
+
+      if (res.melodyGrid) {
+        setMelodyGrid(res.melodyGrid);
+        melodyGridRef.current = res.melodyGrid;
+        setMelodyEnabled(true);
+        melodyEnabledRef.current = true;
+      }
+
+      if (songPlayingRef.current) {
+        songStartStepRef.current = globalStepRef.current;
+      }
+
+      setIoFeedback({
+        kind: 'success',
+        message: `MIDI "${res.name}" importato (${res.timeline.length} blocchi, ${res.bpm} BPM).`,
+        warnings: res.warnings,
+      });
+      setActiveTab('compose');
+    } catch {
+      setIoFeedback({ kind: 'error', message: 'Errore nella lettura del file MIDI.' });
+    }
+  };
+
+  const handleExportWav = async () => {
+    const snap = buildCurrentSongSnapshot();
+    if (snap.timeline.length === 0) {
+      setIoFeedback({
+        kind: 'error',
+        message: 'La timeline è vuota: aggiungi almeno un accordo prima di esportare WAV.',
+      });
+      return;
+    }
+    setIsExportingWav(true);
+    setIoFeedback(null);
+    try {
+      const wavBlob = await renderSongToWavBlob(snap, chordBank, 44100);
+      const slug = safeFileSlug(snap.name);
+      triggerBlobDownload(wavBlob, `${slug}.wav`);
+      setIoFeedback({
+        kind: 'success',
+        message: `Render WAV completato: "${slug}.wav" (${Math.round(wavBlob.size / 1024)} KB, stereo 44.1 kHz).`,
+      });
+    } catch {
+      setIoFeedback({
+        kind: 'error',
+        message: 'Impossibile generare il file WAV in questo browser.',
+      });
+    } finally {
+      setIsExportingWav(false);
+    }
+  };
+
+  const handleToggleMelodyEnabled = () => {
+    const next = !melodyEnabledRef.current;
+    melodyEnabledRef.current = next;
+    setMelodyEnabled(next);
+    if (!next) {
+      highlightMelodyStepDom(null);
+    }
+  };
+
+  const handleToggleMelodyCell = (rowIdx: number, step16: number) => {
+    getEngine().unlock();
+    const next = toggleChordLockCell(melodyGridRef.current, rowIdx, step16);
+    melodyGridRef.current = next;
+    setMelodyGrid(next);
+    // Preview the exact chord-locked note immediately when activating a cell
+    if (next[rowIdx]?.[step16]) {
+      const rows = resolveChordLockRows(selectedChordRef.current);
+      if (rows[rowIdx]) {
+        getEngine().playMelodyNote(rows[rowIdx].freq, 0.24, undefined, melodyInstrumentRef.current);
+      }
+      if (!melodyEnabledRef.current) {
+        melodyEnabledRef.current = true;
+        setMelodyEnabled(true);
+      }
+    }
+  };
+
+  const handleApplyMelodyPreset = (preset: MelodyPresetId) => {
+    getEngine().unlock();
+    const next = createMelodyPresetGrid(preset);
+    melodyGridRef.current = next;
+    setMelodyGrid(next);
+    if (!melodyEnabledRef.current) {
+      melodyEnabledRef.current = true;
+      setMelodyEnabled(true);
+    }
+  };
+
+  const handleClearMelodyGrid = () => {
+    const next = createEmptyChordLockGrid();
+    melodyGridRef.current = next;
+    setMelodyGrid(next);
+  };
+
+  const handlePreviewMelodyFreq = (freq: number) => {
+    getEngine().unlock();
+    getEngine().playMelodyNote(freq, 0.34, undefined, melodyInstrumentRef.current);
+  };
+
+  const handleToggleRollClock = () => {
+    if (songPlayingRef.current || drumEnabledRef.current) {
+      handleStopAll();
+      return;
+    }
+    if (!melodyEnabledRef.current) {
+      melodyEnabledRef.current = true;
+      setMelodyEnabled(true);
+    }
+    if (timelineRef.current.length > 0) {
+      handleToggleFullSong();
+    } else {
+      handleToggleDrums();
+    }
+  };
+
+  const recordingSupported =
+    typeof window !== 'undefined' && typeof MediaRecorder !== 'undefined';
+
   const activePreset =
     OMNICHORD_EFFECT_PRESETS.find((p) => p.id === fxMode) ?? OMNICHORD_EFFECT_PRESETS[0];
 
@@ -1220,7 +1778,7 @@ export const OmnichordModal: React.FC<Props> = ({ themeStyle, onClose }) => {
   }, [layoutMode]);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-1.5 sm:p-3 pointer-events-auto">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-0 sm:p-2 md:p-3 pointer-events-auto">
       <div
         ref={dialogRef}
         role="dialog"
@@ -1239,1026 +1797,1079 @@ export const OmnichordModal: React.FC<Props> = ({ themeStyle, onClose }) => {
         data-chords-playing={songPlaying ? 'true' : 'false'}
         data-seq-playing={songPlaying ? 'true' : 'false'}
         data-seq-active-index={activeSongHighlight?.blockUid ?? ''}
+        data-active-tab={activeTab}
         className={`${
-          isRiso ? 'riso-box' : 'riso-box rounded-2xl'
-        } w-full max-w-6xl max-h-[96dvh] overflow-y-auto p-3 sm:p-4`}
+          isRiso ? 'riso-box' : 'riso-box sm:rounded-2xl'
+        } w-full max-w-6xl h-[100dvh] sm:h-auto sm:max-h-[94dvh] flex flex-col overflow-hidden`}
       >
-        {/* Header + Autonomous Audio Badge + Touch Ergonomic Switch */}
+        {/* STICKY TOP COMPACT TRANSPORT BAR */}
         <div
-          className={`flex flex-wrap items-center justify-between gap-2 pb-2.5 ${
+          className={`shrink-0 px-2.5 sm:px-4 py-2 flex flex-col gap-2 ${
             isRiso
-              ? 'border-b-2 border-[#181818] dark:border-[#FAF7F0]'
-              : 'border-b border-[#181818]/15 dark:border-white/15'
+              ? 'border-b-2 border-[#181818] bg-[#EFE9DA] dark:bg-[#191D2B]'
+              : 'border-b border-black/15 dark:border-white/15 bg-white/75 dark:bg-[#181C26]/95 backdrop-blur'
           }`}
         >
-          <div>
-            <p
-              className={`text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider ${
-                isRiso ? 'text-[#FF48B0]' : 'text-[#E85D4A]'
-              }`}
-            >
-              OMNICHORD ELECTRONIC MINI-STUDIO · 10 TIMBRI · THEREMIN · MIXER CONSOLE
-            </p>
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-base sm:text-xl font-extrabold flex items-center gap-1.5">
-                <Music className="h-4 w-4 sm:h-5 sm:w-5" />
-                Omnichord Studio MVCCA
+          {/* Header Line */}
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Music className="h-4 w-4 sm:h-5 sm:w-5 shrink-0 text-[#FF48B0]" />
+              <h2 className="text-sm sm:text-lg font-extrabold truncate">
+                Omnichord Studio
               </h2>
               <span
                 data-testid="omnichord-audio-badge"
-                className={`inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-extrabold uppercase ${
+                className={`hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 text-[9px] font-extrabold uppercase shrink-0 ${
                   isRiso
                     ? 'border border-[#181818] bg-[#2E8B78] text-[#FAF7F0]'
                     : 'rounded-md bg-[#2E8B78]/15 text-[#1F6A5B] border border-[#2E8B78]/30'
                 }`}
               >
-                <Volume2 className="h-3 w-3" />
-                Audio Studio ON
+                <Volume2 className="h-2.5 w-2.5" />
+                ON
               </span>
             </div>
-          </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2">
-            <div
-              role="group"
-              aria-label="Layout touch 1 o 2 mani"
-              data-testid="omnichord-layout-switch"
-              className={`flex items-center p-0.5 ${
-                isRiso
-                  ? 'border-2 border-[#181818] bg-[#FAF7F0] text-[#181818]'
-                  : 'rounded-xl bg-black/5 dark:bg-white/10 border border-black/15'
-              }`}
-            >
-              <button
-                type="button"
-                data-testid="omnichord-layout-two-hands"
-                onClick={() => setLayoutMode('two_hands')}
-                className={`px-2 py-1 text-[11px] font-extrabold flex items-center gap-1 cursor-pointer transition-colors ${
-                  layoutMode === 'two_hands'
-                    ? isRiso
-                      ? 'bg-[#0078BF] text-[#FAF7F0]'
-                      : 'bg-[#2C6B9E] text-white rounded-lg shadow-sm'
-                    : 'opacity-75 hover:opacity-100'
-                }`}
-              >
-                <Hand className="h-3 w-3" />
-                <span>2 Mani</span>
-              </button>
-              <button
-                type="button"
-                data-testid="omnichord-layout-one-hand"
-                onClick={() => setLayoutMode('one_hand')}
-                className={`px-2 py-1 text-[11px] font-extrabold flex items-center gap-1 cursor-pointer transition-colors ${
-                  layoutMode === 'one_hand'
-                    ? isRiso
-                      ? 'bg-[#FF48B0] text-[#FAF7F0]'
-                      : 'bg-[#E85D4A] text-white rounded-lg shadow-sm'
-                    : 'opacity-75 hover:opacity-100'
-                }`}
-              >
-                <Hand className="h-3 w-3" />
-                <span>1 Mano</span>
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                handleStopAll();
-                drumEnabledRef.current = false;
-                setDrumEnabled(false);
-                stopClockIfIdle();
-                onCloseRef.current();
-              }}
-              aria-label="Chiudi Omnichord"
-              data-testid="omnichord-close-btn"
-              className="riso-btn px-2.5 py-1.5 text-sm font-bold"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
-
-        {/* Row 1: HOLD + STOP + Active Chord + Shared Chord/Strum WaveShaper FX */}
-        <div className="mt-2.5 grid grid-cols-1 lg:grid-cols-[auto_1fr] gap-2 items-center">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              data-testid="omnichord-hold-btn"
-              onClick={toggleHold}
-              aria-pressed={holdEnabled}
-              className={`px-2.5 py-1.5 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition-transform ${
-                isRiso
-                  ? `border-2 border-[#181818] ${
-                      holdEnabled
-                        ? 'bg-[#FFB511] text-[#181818] shadow-[2px_2px_0_#181818]'
-                        : 'bg-[#FAF7F0] text-[#181818]'
-                    }`
-                  : `rounded-xl border ${
-                      holdEnabled
-                        ? 'bg-[#FFB511] text-[#1E242E] shadow-sm border-transparent'
-                        : 'bg-white text-[#1E242E] border-black/15'
-                    }`
-              }`}
-            >
-              <span
-                aria-hidden="true"
-                className={`inline-block w-2 h-2 rounded-full border border-[#181818] ${
-                  holdEnabled ? 'bg-[#FF1E56]' : 'bg-black/20'
-                }`}
-              />
-              <span>HOLD: {holdEnabled ? 'ON' : 'OFF'}</span>
-            </button>
-
-            <button
-              type="button"
-              data-testid="omnichord-stop-btn"
-              onClick={handleStopAll}
-              className="riso-btn px-2.5 py-1.5 text-xs font-extrabold flex items-center gap-1"
-            >
-              <Square className="h-3 w-3 fill-current" />
-              <span>STOP</span>
-            </button>
-
-            <span
-              data-testid="omnichord-active-chord"
-              className={`px-2.5 py-1 text-xs font-extrabold text-white ${
-                isRiso ? 'border-2 border-[#181818]' : 'rounded-lg'
-              }`}
-              style={{ backgroundColor: selectedChord.color }}
-            >
-              {selectedChord.name} {isSustaining ? '♪' : ''}
-            </span>
-          </div>
-
-          <div
-            data-testid="omnichord-fx-rack"
-            className={`px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 ${
-              isRiso
-                ? 'border-2 border-[#181818] bg-[#EFE9DA] dark:bg-[#222638]'
-                : 'rounded-xl bg-black/5 dark:bg-white/10 border border-black/10'
-            }`}
-          >
-            <div className="flex flex-wrap items-center gap-1">
-              <span className="text-[10px] font-extrabold uppercase tracking-wider opacity-70 mr-0.5 flex items-center gap-1">
-                <Sliders className="h-3 w-3" />
-                FX Strum:
-              </span>
-              {OMNICHORD_EFFECT_PRESETS.map((preset) => {
-                const active = fxMode === preset.id;
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    data-testid={`omnichord-fx-${preset.id}`}
-                    title={preset.desc}
-                    onClick={() => setFxMode(preset.id)}
-                    className={`px-2 py-0.5 text-[11px] font-extrabold cursor-pointer transition-colors ${
-                      isRiso
-                        ? `border border-[#181818] ${
-                            active ? 'bg-[#FF48B0] text-white' : 'bg-[#FAF7F0] text-[#181818]'
-                          }`
-                        : `rounded-lg ${
-                            active
-                              ? 'bg-[#E85D4A] text-white shadow-sm'
-                              : 'bg-white/80 text-[#1E242E] hover:bg-white'
-                          }`
-                    }`}
-                  >
-                    {preset.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="flex items-center gap-2.5 text-[11px] font-extrabold">
-              <label className="flex items-center gap-1">
-                <span className="opacity-75">Drive</span>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  value={Math.round(fxDrive * 100)}
-                  onChange={(e) => setFxDrive(Number(e.target.value) / 100)}
-                  aria-label="Drive Distorsione"
-                  data-testid="omnichord-drive-slider"
-                  className="w-14 sm:w-18 accent-[#FF48B0] cursor-pointer"
-                />
-              </label>
-              <label className="flex items-center gap-1">
-                <span className="opacity-75">Tone</span>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  value={Math.round(fxTone * 100)}
-                  onChange={(e) => setFxTone(Number(e.target.value) / 100)}
-                  aria-label="Tone Filtro"
-                  data-testid="omnichord-tone-slider"
-                  className="w-14 sm:w-18 accent-[#0078BF] cursor-pointer"
-                />
-              </label>
-
-              <button
-                type="button"
-                data-testid="reset-strum-fx"
-                title="Ripristina FX Strum predefinito"
-                onClick={handleResetStrumFx}
-                className={`px-2 py-0.5 text-[10px] font-extrabold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
+            <div className="flex items-center gap-1.5 shrink-0">
+              {/* Touch Layout Switch */}
+              <div
+                role="group"
+                aria-label="Layout touch 1 o 2 mani"
+                data-testid="omnichord-layout-switch"
+                className={`hidden sm:flex items-center p-0.5 ${
                   isRiso
-                    ? 'border border-[#181818] bg-[#FAF7F0] text-[#181818] hover:bg-white'
-                    : 'rounded-md border border-black/15 bg-white/85 text-[#1E242E] hover:bg-white'
+                    ? 'border-2 border-[#181818] bg-[#FAF7F0] text-[#181818]'
+                    : 'rounded-xl bg-black/5 dark:bg-white/10 border border-black/15'
                 }`}
               >
-                <RotateCcw className="h-2.5 w-2.5" />
-                <span>Default</span>
+                <button
+                  type="button"
+                  data-testid="omnichord-layout-two-hands"
+                  onClick={() => setLayoutMode('two_hands')}
+                  className={`px-2 py-1 text-[10px] font-extrabold flex items-center gap-1 cursor-pointer ${
+                    layoutMode === 'two_hands'
+                      ? isRiso
+                        ? 'bg-[#0078BF] text-[#FAF7F0]'
+                        : 'bg-[#2C6B9E] text-white rounded-lg'
+                      : 'opacity-75 hover:opacity-100'
+                  }`}
+                >
+                  <Hand className="h-3 w-3" />
+                  <span>2 Mani</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="omnichord-layout-one-hand"
+                  onClick={() => setLayoutMode('one_hand')}
+                  className={`px-2 py-1 text-[10px] font-extrabold flex items-center gap-1 cursor-pointer ${
+                    layoutMode === 'one_hand'
+                      ? isRiso
+                        ? 'bg-[#FF48B0] text-[#FAF7F0]'
+                        : 'bg-[#E85D4A] text-white rounded-lg'
+                      : 'opacity-75 hover:opacity-100'
+                  }`}
+                >
+                  <Hand className="h-3 w-3" />
+                  <span>1 Mano</span>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  handleStopAll();
+                  void stopRecordingInternal(false);
+                  drumEnabledRef.current = false;
+                  setDrumEnabled(false);
+                  stopClockIfIdle();
+                  onCloseRef.current();
+                }}
+                aria-label="Chiudi Omnichord"
+                data-testid="omnichord-close-btn"
+                className="riso-btn min-h-[38px] min-w-[38px] flex items-center justify-center px-2 py-1 text-sm font-bold"
+              >
+                <X className="h-4 w-4" />
               </button>
             </div>
           </div>
-        </div>
 
-        {/* Row 2: Multiple & Duplicable Drum Patterns + 4 Genres + ROLL 16-Step Editor */}
-        <div
-          data-testid="omnichord-drum-section"
-          className={`mt-2 px-2.5 py-2 flex flex-col gap-2 ${
-            isRiso
-              ? 'border-2 border-[#181818] bg-[#FAF7F0] dark:bg-[#1E2333]'
-              : 'rounded-xl bg-[#1E242E]/[0.05] dark:bg-white/10 border border-black/10'
-          }`}
-        >
-          {/* Drum Pattern Slots Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-black/10 dark:border-white/10">
+          {/* Transport Controls Line */}
+          <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[10px] font-extrabold uppercase tracking-wider opacity-75 flex items-center gap-1 mr-0.5">
-                <Drum className="h-3.5 w-3.5" />
-                Pattern Batteria:
-              </span>
-
-              {drumPatterns.map((pat) => {
-                const active = pat.id === selectedDrumPatternId;
-                const songPlayingThis =
-                  songPlaying && activeSongHighlight?.resolvedDrumPatternId === pat.id;
-                return (
-                  <div key={pat.id} className="inline-flex items-center">
-                    <button
-                      type="button"
-                      data-testid={`drum-slot-${pat.id}`}
-                      aria-pressed={active}
-                      onClick={() => {
-                        selectedDrumPatternIdRef.current = pat.id;
-                        setSelectedDrumPatternId(pat.id);
-                      }}
-                      className={`px-2 py-0.5 text-[11px] font-extrabold cursor-pointer flex items-center gap-1 ${
-                        isRiso
-                          ? `border border-[#181818] ${
-                              active
-                                ? 'bg-[#FFB511] text-[#181818] shadow-[1px_1px_0_#181818]'
-                                : 'bg-[#EFE9DA] text-[#181818]'
-                            }`
-                          : `rounded-md border ${
-                              active
-                                ? 'bg-[#FFB511] text-[#1E242E] border-transparent shadow-sm'
-                                : 'bg-white text-[#1E242E] border-black/15'
-                            }`
-                      } ${songPlayingThis ? 'ring-2 ring-[#FF48B0]' : ''}`}
-                    >
-                      <span>{pat.name}</span>
-                    </button>
-                    {drumPatterns.length > 1 && (
-                      <button
-                        type="button"
-                        aria-label={`Elimina ${pat.name}`}
-                        onClick={() => handleDeleteDrumPattern(pat.id)}
-                        className="ml-0.5 px-1 text-[10px] font-extrabold opacity-60 hover:opacity-100 cursor-pointer"
-                      >
-                        ×
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
+              <button
+                type="button"
+                data-testid="transport-play-all"
+                aria-pressed={songPlaying && drumEnabled}
+                disabled={timeline.length === 0}
+                onClick={handleToggleFullSong}
+                className={`min-h-[36px] px-2.5 sm:px-3 py-1 text-[11px] font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-40 whitespace-nowrap ${
+                  isRiso
+                    ? `border-2 border-[#181818] ${
+                        songPlaying && drumEnabled
+                          ? 'bg-[#FF48B0] text-[#FAF7F0] shadow-[2px_2px_0_#181818]'
+                          : 'bg-[#FFB511] text-[#181818] shadow-[2px_2px_0_#181818]'
+                      }`
+                    : `rounded-xl ${
+                        songPlaying && drumEnabled
+                          ? 'bg-[#E85D4A] text-white shadow-sm'
+                          : 'bg-[#FFB511] text-[#1E242E] shadow-sm'
+                      }`
+                }`}
+              >
+                {songPlaying && drumEnabled ? (
+                  <Square className="h-3 w-3 fill-current" />
+                ) : (
+                  <Play className="h-3 w-3 fill-current" />
+                )}
+                <span>{songPlaying && drumEnabled ? 'Stop Tutto' : 'Play Tutto'}</span>
+              </button>
 
               <button
                 type="button"
-                data-testid="omnichord-drum-duplicate"
-                disabled={drumPatterns.length >= MAX_DRUM_PATTERNS}
-                onClick={handleDuplicateActiveDrumPattern}
-                className={`px-2 py-0.5 text-[10px] font-extrabold flex items-center gap-1 cursor-pointer disabled:opacity-40 whitespace-nowrap shrink-0 ${
+                data-testid="transport-chords-play"
+                aria-pressed={songPlaying}
+                disabled={timeline.length === 0}
+                onClick={handleToggleChordsOnly}
+                className={`min-h-[36px] px-2.5 py-1 text-[11px] font-extrabold flex items-center gap-1 cursor-pointer disabled:opacity-40 whitespace-nowrap ${
                   isRiso
-                    ? 'border border-[#181818] bg-[#2E8B78] text-[#FAF7F0]'
-                    : 'rounded-md bg-[#2E8B78] text-white'
+                    ? `border-2 border-[#181818] ${
+                        songPlaying ? 'bg-[#0078BF] text-[#FAF7F0]' : 'bg-[#FAF7F0] text-[#181818]'
+                      }`
+                    : `rounded-xl border ${
+                        songPlaying
+                          ? 'bg-[#2C6B9E] text-white border-transparent'
+                          : 'bg-white text-[#1E242E] border-black/15'
+                      }`
                 }`}
               >
-                <Copy className="h-2.5 w-2.5" />
-                <span>Duplica Pattern</span>
+                <span>Accordi</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="omnichord-drum-toggle"
+                aria-pressed={drumEnabled}
+                onClick={handleToggleDrums}
+                className={`min-h-[36px] px-2.5 py-1 text-[11px] font-extrabold flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                  isRiso
+                    ? `border-2 border-[#181818] ${
+                        drumEnabled ? 'bg-[#2E8B78] text-[#FAF7F0]' : 'bg-[#FAF7F0] text-[#181818]'
+                      }`
+                    : `rounded-xl border ${
+                        drumEnabled
+                          ? 'bg-[#2E8B78] text-white border-transparent'
+                          : 'bg-white text-[#1E242E] border-black/15'
+                      }`
+                }`}
+              >
+                <span
+                  ref={beatLedRef}
+                  aria-hidden="true"
+                  className="inline-block w-2 h-2 rounded-full border border-[#181818]/50 transition-transform"
+                  style={{
+                    backgroundColor: drumEnabled || songPlaying ? '#FFB511' : 'rgba(0,0,0,0.22)',
+                  }}
+                />
+                <span>Drum</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="omnichord-stop-btn"
+                aria-label="Stop Tutto"
+                onClick={handleStopAll}
+                className="riso-btn min-h-[36px] px-2.5 py-1 text-[11px] font-extrabold flex items-center gap-1"
+              >
+                <Square className="h-3 w-3 fill-current" />
+                <span className="hidden sm:inline">STOP</span>
               </button>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3 text-[11px] font-extrabold">
-              <label className="flex items-center gap-1.5">
-                <span className="opacity-75">Vol</span>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  value={Math.round(mixer.drum * 100)}
-                  onChange={(e) => {
-                    const nextVal = Number(e.target.value) / 100;
-                    setMixer((prev) => ({ ...prev, drum: nextVal }));
-                  }}
-                  aria-label="Volume Batteria"
-                  data-testid="omnichord-drum-volume"
-                  className="w-16 sm:w-20 accent-[#2E8B78] cursor-pointer"
-                />
-                <span className="w-7 text-right tabular-nums text-[10px] opacity-80">
-                  {Math.round(mixer.drum * 100)}%
-                </span>
-              </label>
+            <div className="flex items-center gap-1.5 sm:gap-2">
+              <span
+                data-testid="omnichord-active-chord"
+                className={`px-2 py-1 text-[11px] font-extrabold text-white tabular-nums ${
+                  isRiso ? 'border-2 border-[#181818]' : 'rounded-lg'
+                }`}
+                style={{ backgroundColor: selectedChord.color }}
+              >
+                {selectedChord.name} {isSustaining ? '♪' : ''}
+              </span>
 
-              <label className="flex items-center gap-1.5">
-                <span className="opacity-75">BPM</span>
-                <input
-                  type="range"
-                  min={OMNICHORD_MIN_BPM}
-                  max={OMNICHORD_MAX_BPM}
-                  value={bpm}
-                  onChange={(e) => {
-                    const next = clampOmnichordBpm(Number(e.target.value));
+              {/* BPM Stepper */}
+              <div
+                className={`inline-flex items-center overflow-hidden ${
+                  isRiso
+                    ? 'border-2 border-[#181818] bg-[#FAF7F0] text-[#181818]'
+                    : 'rounded-xl border border-black/15 bg-white text-[#1E242E]'
+                }`}
+              >
+                <button
+                  type="button"
+                  aria-label="Riduci BPM"
+                  data-testid="bpm-dec-btn"
+                  onClick={() => {
+                    const next = clampOmnichordBpm(bpmRef.current - 5);
                     bpmRef.current = next;
                     setBpm(next);
                   }}
-                  aria-label="Tempo BPM"
-                  data-testid="omnichord-bpm-slider"
-                  className="w-20 sm:w-24 accent-[#E85D4A] cursor-pointer"
-                />
+                  className="min-h-[34px] px-2 hover:bg-black/10 cursor-pointer"
+                >
+                  <Minus className="h-3 w-3" />
+                </button>
                 <span
                   data-testid="omnichord-bpm-readout"
-                  className={`px-1.5 py-0.5 text-[11px] font-extrabold tabular-nums ${
-                    isRiso
-                      ? 'border border-[#181818] bg-[#FFB511] text-[#181818]'
-                      : 'rounded-md bg-white border border-black/15 text-[#1E242E]'
-                  }`}
+                  className="px-1.5 text-[11px] font-extrabold tabular-nums min-w-[52px] text-center"
                 >
-                  {bpm}
+                  {bpm} BPM
                 </span>
-              </label>
+                <button
+                  type="button"
+                  aria-label="Aumenta BPM"
+                  data-testid="bpm-inc-btn"
+                  onClick={() => {
+                    const next = clampOmnichordBpm(bpmRef.current + 5);
+                    bpmRef.current = next;
+                    setBpm(next);
+                  }}
+                  className="min-h-[34px] px-2 hover:bg-black/10 cursor-pointer"
+                >
+                  <Plus className="h-3 w-3" />
+                </button>
+              </div>
 
+              {/* Live Rec Button */}
               <button
                 type="button"
-                data-testid="reset-drum-settings"
-                title="Ripristina Volume e BPM batteria predefiniti"
-                onClick={handleResetDrumSettings}
-                className={`px-2 py-0.5 text-[10px] font-extrabold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
-                  isRiso
-                    ? 'border border-[#181818] bg-[#EFE9DA] text-[#181818] hover:bg-white'
-                    : 'rounded-md border border-black/15 bg-white/85 text-[#1E242E] hover:bg-white'
-                }`}
-              >
-                <RotateCcw className="h-2.5 w-2.5" />
-                <span>Default</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Active Pattern Genre & Independent Synced Drum Play/Stop */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              data-testid="omnichord-drum-toggle"
-              aria-pressed={drumEnabled}
-              onClick={handleToggleDrums}
-              title="Avvia o ferma la Batteria sempre sincronizzata con gli Accordi"
-              className={`px-2.5 py-1 text-[11px] font-extrabold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
-                isRiso
-                  ? `border-2 border-[#181818] ${
-                      drumEnabled
-                        ? 'bg-[#2E8B78] text-[#FAF7F0] shadow-[2px_2px_0_#181818]'
-                        : 'bg-[#EFE9DA] text-[#181818]'
-                    }`
-                  : `rounded-lg border ${
-                      drumEnabled
-                        ? 'bg-[#2E8B78] text-white border-transparent shadow-sm'
-                        : 'bg-white text-[#1E242E] border-black/15'
-                    }`
-              }`}
-            >
-              <span
-                ref={beatLedRef}
-                aria-hidden="true"
-                className="inline-block w-2 h-2 rounded-full border border-[#181818]/50 transition-transform"
-                style={{
-                  backgroundColor: drumEnabled || songPlaying ? '#FFB511' : 'rgba(0,0,0,0.22)',
-                }}
-              />
-              {drumEnabled ? (
-                <Square className="h-2.5 w-2.5 fill-current" />
-              ) : (
-                <Play className="h-2.5 w-2.5 fill-current" />
-              )}
-              <span>{drumEnabled ? 'Stop Drum' : 'Play Drum'}</span>
-            </button>
-
-            <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Genere pattern batteria">
-              {DRUM_GENRE_PATTERNS.map((g) => {
-                const active = activeDrumPattern?.genre === g.id;
-                return (
-                  <button
-                    key={g.id}
-                    type="button"
-                    data-testid={`omnichord-drum-genre-${g.id}`}
-                    aria-pressed={active}
-                    onClick={() => handleSelectDrumGenreForActiveSlot(g.id)}
-                    className={`px-2 py-1 text-[11px] font-extrabold cursor-pointer transition-colors ${
-                      isRiso
-                        ? `border border-[#181818] ${
-                            active
-                              ? 'bg-[#0078BF] text-[#FAF7F0]'
-                              : 'bg-[#FAF7F0] text-[#181818] hover:bg-[#EFE9DA]'
-                          }`
-                        : `rounded-lg ${
-                            active
-                              ? 'bg-[#2C6B9E] text-white shadow-sm'
-                              : 'bg-white/85 text-[#1E242E] hover:bg-white border border-black/10'
-                          }`
-                    }`}
-                  >
-                    {g.label}
-                  </button>
-                );
-              })}
-
-              <button
-                type="button"
-                data-testid="omnichord-drum-genre-custom_roll"
-                aria-pressed={activeDrumPattern?.genre === 'custom_roll'}
-                onClick={() => handleSelectDrumGenreForActiveSlot('custom_roll')}
-                className={`px-2 py-1 text-[11px] font-extrabold cursor-pointer transition-colors ${
+                data-testid="transport-rec-btn"
+                disabled={!recordingSupported}
+                onClick={handleToggleRecord}
+                title={isRecording ? 'Ferma e scarica registrazione audio' : 'Registra audio live'}
+                className={`min-h-[36px] px-2.5 py-1 text-[11px] font-extrabold flex items-center gap-1 cursor-pointer disabled:opacity-45 whitespace-nowrap ${
                   isRiso
                     ? `border-2 border-[#181818] ${
-                        activeDrumPattern?.genre === 'custom_roll'
-                          ? 'bg-[#FF48B0] text-[#FAF7F0] shadow-[2px_2px_0_#181818]'
-                          : 'bg-[#FFB511] text-[#181818] hover:bg-[#FFC73B]'
+                        isRecording ? 'bg-[#E85D4A] text-white' : 'bg-[#FAF7F0] text-[#181818]'
                       }`
-                    : `rounded-lg border ${
-                        activeDrumPattern?.genre === 'custom_roll'
-                          ? 'bg-[#E85D4A] text-white border-transparent shadow-sm'
-                          : 'bg-[#FFB511]/85 text-[#1E242E] border-black/15 hover:bg-[#FFB511]'
+                    : `rounded-xl border ${
+                        isRecording
+                          ? 'bg-[#E85D4A] text-white border-transparent'
+                          : 'bg-white text-[#1E242E] border-black/15'
                       }`
                 }`}
               >
-                ROLL (Custom)
+                <Mic className={`h-3.5 w-3.5 ${isRecording ? 'animate-pulse' : 'text-[#E85D4A]'}`} />
+                <span className="tabular-nums">
+                  {isRecording ? formatRecordTimer(recordElapsedSec) : 'Rec'}
+                </span>
               </button>
             </div>
           </div>
 
-          {/* 16-Step ROLL Editor for Active Pattern Slot */}
-          {activeDrumPattern?.genre === 'custom_roll' && (
-            <div
-              data-testid="omnichord-roll-grid"
-              className={`p-2 ${
-                isRiso
-                  ? 'border-2 border-[#181818] bg-[#EFE9DA] dark:bg-[#191D2B]'
-                  : 'rounded-xl bg-black/[0.04] dark:bg-black/25 border border-black/10'
-              }`}
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
-                <span className="text-[10px] font-extrabold uppercase tracking-wider opacity-80">
-                  ROLL · {activeDrumPattern.name} (16 step × 4 tracce · {bpm} BPM)
-                </span>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    data-testid="omnichord-roll-starter"
-                    onClick={() => handleResetActiveRollGrid(true)}
-                    className={`px-1.5 py-0.5 text-[10px] font-bold cursor-pointer ${
-                      isRiso
-                        ? 'border border-[#181818] bg-[#FAF7F0] text-[#181818] hover:bg-white'
-                        : 'rounded bg-white/85 text-[#1E242E] border border-black/15 hover:bg-white'
-                    }`}
-                  >
-                    Base
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="omnichord-roll-clear"
-                    onClick={() => handleResetActiveRollGrid(false)}
-                    className={`px-1.5 py-0.5 text-[10px] font-bold cursor-pointer flex items-center gap-0.5 ${
-                      isRiso
-                        ? 'border border-[#181818] bg-[#FAF7F0] text-[#181818] hover:bg-white'
-                        : 'rounded bg-white/85 text-[#1E242E] border border-black/15 hover:bg-white'
-                    }`}
-                  >
-                    <Trash2 className="h-2.5 w-2.5" />
-                    <span>Pulisci</span>
-                  </button>
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <div className="grid grid-cols-[42px_repeat(16,minmax(0,1fr))] sm:grid-cols-[66px_repeat(16,minmax(0,1fr))] gap-0.5 sm:gap-1 items-center">
-                  <div className="text-[8px] sm:text-[9px] font-extrabold uppercase opacity-60">
-                    Step
-                  </div>
-                  {Array.from({ length: 16 }, (_, s) => (
-                    <span
-                      key={s}
-                      ref={(node) => {
-                        rollStepDotRefs.current[s] = node;
-                      }}
-                      className={`text-center text-[8px] sm:text-[9px] font-extrabold tabular-nums py-0.5 transition-transform ${
-                        isRiso ? '' : 'rounded-sm'
-                      } ${s % 4 === 0 ? 'opacity-95 underline' : 'opacity-60'}`}
-                    >
-                      {s + 1}
+          {/* DESKTOP SEGMENTED TAB BAR (md+) */}
+          <div
+            role="tablist"
+            aria-label="Sezioni Omnichord Studio"
+            className="hidden md:grid grid-cols-5 gap-1.5 pt-1"
+          >
+            {STUDIO_TABS.map((tab) => {
+              const active = activeTab === tab.id;
+              const Icon =
+                tab.id === 'play'
+                  ? Music
+                  : tab.id === 'compose'
+                    ? ListMusic
+                    : tab.id === 'roll'
+                      ? Grid3x3
+                      : tab.id === 'drums'
+                        ? Drum
+                        : Sliders;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  data-testid={`studio-tab-${tab.id}`}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`min-h-[38px] px-3 py-1.5 text-xs font-extrabold flex items-center justify-center gap-2 cursor-pointer transition-colors ${
+                    isRiso
+                      ? `border-2 border-[#181818] ${
+                          active
+                            ? 'bg-[#181818] text-[#FFB511]'
+                            : 'bg-[#FAF7F0] text-[#181818] hover:bg-white'
+                        }`
+                      : `rounded-xl border ${
+                          active
+                            ? 'bg-[#1E242E] text-white border-transparent shadow-sm'
+                            : 'bg-white/75 text-[#1E242E] border-black/10 hover:bg-white'
+                        }`
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{tab.label}</span>
+                  {tab.id === 'compose' && timeline.length > 0 && (
+                    <span className="text-[10px] opacity-75 tabular-nums">
+                      ({timeline.length})
                     </span>
-                  ))}
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* SCROLLABLE WORKSPACE BODY */}
+        <div className="flex-1 overflow-y-auto px-2.5 sm:px-4 py-3 pb-20 md:pb-4">
+          {/* ===================== TAB 1: SUONA ===================== */}
+          {activeTab === 'play' && (
+            <div className="flex flex-col gap-3">
+              {/* HOLD + One-Tap Stamp + FX Strum */}
+              <div className="grid grid-cols-1 lg:grid-cols-[auto_1fr] gap-2 items-center">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="omnichord-hold-btn"
+                    onClick={toggleHold}
+                    aria-pressed={holdEnabled}
+                    className={`min-h-[38px] px-3 py-1.5 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer ${
+                      isRiso
+                        ? `border-2 border-[#181818] ${
+                            holdEnabled
+                              ? 'bg-[#FFB511] text-[#181818] shadow-[2px_2px_0_#181818]'
+                              : 'bg-[#FAF7F0] text-[#181818]'
+                          }`
+                        : `rounded-xl border ${
+                            holdEnabled
+                              ? 'bg-[#FFB511] text-[#1E242E] shadow-sm border-transparent'
+                              : 'bg-white text-[#1E242E] border-black/15'
+                          }`
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`inline-block w-2 h-2 rounded-full border border-[#181818] ${
+                        holdEnabled ? 'bg-[#FF1E56]' : 'bg-black/20'
+                      }`}
+                    />
+                    <span>HOLD: {holdEnabled ? 'ON' : 'OFF'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="play-stamp-chord-btn"
+                    onClick={handleQuickStampChordToTimeline}
+                    title={`Inserisci ${selectedChord.name} (${draftDuration}) nella sequenza`}
+                    className={`min-h-[38px] px-3 py-1.5 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer ${
+                      isRiso
+                        ? 'border-2 border-[#181818] bg-[#0078BF] text-[#FAF7F0] shadow-[2px_2px_0_#181818]'
+                        : 'rounded-xl bg-[#2C6B9E] text-white shadow-sm'
+                    }`}
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>
+                      {stampToast ?? `Alla canzone (${selectedChord.name} · ${draftDuration})`}
+                    </span>
+                  </button>
+
+                  {/* Mobile 1/2 hands toggle */}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setLayoutMode((m) => (m === 'two_hands' ? 'one_hand' : 'two_hands'))
+                    }
+                    className={`sm:hidden min-h-[38px] px-2.5 py-1 text-[11px] font-extrabold flex items-center gap-1 cursor-pointer ${
+                      isRiso
+                        ? 'border-2 border-[#181818] bg-[#FAF7F0] text-[#181818]'
+                        : 'rounded-xl border border-black/15 bg-white text-[#1E242E]'
+                    }`}
+                  >
+                    <Hand className="h-3 w-3" />
+                    <span>{layoutMode === 'two_hands' ? '2 Mani' : '1 Mano'}</span>
+                  </button>
                 </div>
 
-                {CUSTOM_ROLL_TRACKS.map((track) => {
-                  const row = activeDrumPattern.customGrid[track.id];
-                  return (
-                    <div
-                      key={track.id}
-                      className="grid grid-cols-[42px_repeat(16,minmax(0,1fr))] sm:grid-cols-[66px_repeat(16,minmax(0,1fr))] gap-0.5 sm:gap-1 items-center"
+                {/* Compact FX Strum Rack */}
+                <div
+                  data-testid="omnichord-fx-rack"
+                  className={`px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 ${
+                    isRiso
+                      ? 'border-2 border-[#181818] bg-[#EFE9DA] dark:bg-[#222638]'
+                      : 'rounded-xl bg-black/5 dark:bg-white/10 border border-black/10'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center gap-1">
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider opacity-70 mr-0.5 flex items-center gap-1">
+                      <Sliders className="h-3 w-3" />
+                      FX:
+                    </span>
+                    {OMNICHORD_EFFECT_PRESETS.map((preset) => {
+                      const active = fxMode === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          data-testid={`omnichord-fx-${preset.id}`}
+                          title={preset.desc}
+                          onClick={() => setFxMode(preset.id)}
+                          className={`min-h-[30px] px-2 py-0.5 text-[11px] font-extrabold cursor-pointer ${
+                            isRiso
+                              ? `border border-[#181818] ${
+                                  active ? 'bg-[#FF48B0] text-white' : 'bg-[#FAF7F0] text-[#181818]'
+                                }`
+                              : `rounded-lg ${
+                                  active
+                                    ? 'bg-[#E85D4A] text-white shadow-sm'
+                                    : 'bg-white/80 text-[#1E242E] hover:bg-white'
+                                }`
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-center gap-2.5 text-[11px] font-extrabold">
+                    <label className="flex items-center gap-1">
+                      <span className="opacity-75">Drive</span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={Math.round(fxDrive * 100)}
+                        onChange={(e) => setFxDrive(Number(e.target.value) / 100)}
+                        aria-label="Drive Distorsione"
+                        data-testid="omnichord-drive-slider"
+                        className="w-14 sm:w-18 accent-[#FF48B0] cursor-pointer"
+                      />
+                    </label>
+                    <label className="flex items-center gap-1">
+                      <span className="opacity-75">Tone</span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={Math.round(fxTone * 100)}
+                        onChange={(e) => setFxTone(Number(e.target.value) / 100)}
+                        aria-label="Tone Filtro"
+                        data-testid="omnichord-tone-slider"
+                        className="w-14 sm:w-18 accent-[#0078BF] cursor-pointer"
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      data-testid="reset-strum-fx"
+                      title="Ripristina FX Strum predefinito"
+                      onClick={handleResetStrumFx}
+                      className={`px-2 py-1 text-[10px] font-extrabold cursor-pointer flex items-center gap-1 ${
+                        isRiso
+                          ? 'border border-[#181818] bg-[#FAF7F0] text-[#181818]'
+                          : 'rounded-md border border-black/15 bg-white text-[#1E242E]'
+                      }`}
                     >
-                      <div className="text-[9px] sm:text-[10px] font-extrabold tracking-tight truncate pr-0.5 sm:pr-1 flex items-center gap-1">
-                        <span
-                          aria-hidden="true"
-                          className="inline-block w-1.5 h-1.5 sm:w-2 sm:h-2 shrink-0 border border-[#181818]/40"
-                          style={{ backgroundColor: track.color }}
-                        />
-                        <span className="sm:hidden">{track.shortLabel}</span>
-                        <span className="hidden sm:inline">{track.label}</span>
-                      </div>
-                      {row.map((active, stepIdx) => {
-                        const isBeatBlockAlt = Math.floor(stepIdx / 4) % 2 === 1;
-                        return (
-                          <button
-                            key={stepIdx}
-                            type="button"
-                            data-testid={`roll-cell-${track.id}-${stepIdx}`}
-                            aria-label={`${track.label} step ${stepIdx + 1}`}
-                            aria-pressed={active}
-                            onClick={() => handleToggleRollCell(track.id, stepIdx)}
-                            className={`h-7 cursor-pointer select-none transition-transform active:scale-95 ${
-                              isRiso
-                                ? `border border-[#181818] ${
-                                    active
-                                      ? 'shadow-[1px_1px_0_#181818]'
-                                      : isBeatBlockAlt
-                                        ? 'bg-[#DDD4C2] hover:bg-white'
-                                        : 'bg-[#FAF7F0] hover:bg-white'
-                                  }`
-                                : `rounded border ${
-                                    active
-                                      ? 'border-transparent shadow-sm'
-                                      : isBeatBlockAlt
-                                        ? 'bg-white/60 border-black/15 hover:bg-white/80'
-                                        : 'bg-white/90 border-black/15 hover:bg-white'
-                                  }`
-                            }`}
-                            style={active ? { backgroundColor: track.color } : undefined}
-                          />
-                        );
-                      })}
-                    </div>
-                  );
-                })}
+                      <RotateCcw className="h-2.5 w-2.5" />
+                    </button>
+                  </div>
+                </div>
               </div>
+
+              {/* 36 Chords Matrix + 14-String Strumplate */}
+              <div
+                data-testid="omnichord-instrument-body"
+                data-layout={layoutMode}
+                className={
+                  layoutMode === 'two_hands'
+                    ? 'grid grid-cols-1 md:grid-cols-[2fr_1.15fr] gap-2.5 items-stretch'
+                    : 'flex flex-col gap-2.5'
+                }
+              >
+                {/* 36 Chords Matrix */}
+                <div
+                  className={`p-2.5 sm:p-3 ${
+                    isRiso
+                      ? 'border-2 border-[#181818] bg-[#F4EFE3] dark:bg-[#222638]'
+                      : 'rounded-2xl bg-black/5 dark:bg-white/5 border border-black/10'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider opacity-75 mb-1.5">
+                    <span>
+                      36 Accordi ({songPlaying ? 'In loop canzone' : holdEnabled ? 'Hold attivo' : 'Premi e tieni'})
+                    </span>
+                    <span className="text-[10px] opacity-80">FX: {activePreset.label}</span>
+                  </div>
+
+                  {layoutMode === 'one_hand' ? (
+                    <div className="space-y-1.5">
+                      {QUALITY_ROWS.map((row) => (
+                        <div key={row.quality} className="space-y-1">
+                          <div className="text-[10px] font-extrabold uppercase opacity-70">
+                            {row.label}
+                          </div>
+                          <div className="grid grid-cols-6 gap-1">
+                            {OMNICHORD_ROOTS.map((root) => {
+                              const chord = chordBank.find(
+                                (c) => c.root === root && c.quality === row.quality
+                              )!;
+                              const active = selectedChord.id === chord.id;
+                              const lit = active && isSustaining;
+                              return (
+                                <button
+                                  key={chord.id}
+                                  type="button"
+                                  data-testid={`chord-${chord.id}`}
+                                  onPointerDown={(e) => handleChordDown(chord, e)}
+                                  onPointerUp={handleChordUpOrCancel}
+                                  onPointerCancel={handleChordUpOrCancel}
+                                  className={`h-10 text-xs font-extrabold text-center cursor-pointer select-none touch-none transition-transform ${
+                                    isRiso
+                                      ? `border-2 border-[#181818] ${
+                                          active
+                                            ? 'text-white shadow-[2px_2px_0_#181818]'
+                                            : 'bg-[#FAF7F0] text-[#181818]'
+                                        }`
+                                      : `rounded-lg border ${
+                                          active
+                                            ? 'text-white shadow-md scale-[1.03] border-transparent'
+                                            : 'bg-white text-[#1E242E] border-black/15'
+                                        }`
+                                  } ${lit ? 'ring-2 ring-[#FFB511]' : ''}`}
+                                  style={active ? { backgroundColor: chord.color } : undefined}
+                                >
+                                  {chord.name}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <div className="min-w-[500px] space-y-1.5">
+                        <div className="grid grid-cols-[50px_repeat(12,minmax(0,1fr))] gap-1 text-center text-[10px] font-extrabold opacity-70">
+                          <div />
+                          {OMNICHORD_ROOTS.map((r) => (
+                            <div key={r}>{r}</div>
+                          ))}
+                        </div>
+
+                        {QUALITY_ROWS.map((row) => (
+                          <div
+                            key={row.quality}
+                            className="grid grid-cols-[50px_repeat(12,minmax(0,1fr))] gap-1 items-center"
+                          >
+                            <div className="text-[10px] font-extrabold uppercase opacity-80 pr-1">
+                              {row.label}
+                            </div>
+                            {OMNICHORD_ROOTS.map((root) => {
+                              const chord = chordBank.find(
+                                (c) => c.root === root && c.quality === row.quality
+                              )!;
+                              const active = selectedChord.id === chord.id;
+                              const lit = active && isSustaining;
+                              return (
+                                <button
+                                  key={chord.id}
+                                  type="button"
+                                  data-testid={`chord-${chord.id}`}
+                                  onPointerDown={(e) => handleChordDown(chord, e)}
+                                  onPointerUp={handleChordUpOrCancel}
+                                  onPointerCancel={handleChordUpOrCancel}
+                                  className={`h-11 px-0.5 text-[11px] font-extrabold text-center cursor-pointer select-none touch-none transition-transform ${
+                                    isRiso
+                                      ? `border-2 border-[#181818] ${
+                                          active
+                                            ? 'text-white shadow-[2px_2px_0_#181818] -translate-y-0.5'
+                                            : 'bg-[#FAF7F0] text-[#181818] hover:bg-white'
+                                        }`
+                                      : `rounded-lg border ${
+                                          active
+                                            ? 'text-white shadow-md scale-[1.04] border-transparent'
+                                            : 'bg-white text-[#1E242E] border-black/15 hover:bg-white/90'
+                                        }`
+                                  } ${lit ? 'ring-2 ring-[#FFB511]' : ''}`}
+                                  style={active ? { backgroundColor: chord.color } : undefined}
+                                >
+                                  {chord.name}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* 14-String Strumplate + 10 Shared Instruments */}
+                <div
+                  className={`p-2.5 sm:p-3 flex flex-col justify-between ${
+                    isRiso
+                      ? 'border-2 border-[#181818] bg-[#181818] text-[#FAF7F0]'
+                      : 'rounded-2xl bg-[#1E242E] text-white shadow-inner'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs font-extrabold uppercase tracking-wider mb-1.5">
+                    <span className="flex items-center gap-1.5">
+                      <Sparkles className="h-3.5 w-3.5 text-[#FFB511]" />
+                      Strumplate (14 corde)
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[#FFB511]">{selectedChord.name}</span>
+                      <button
+                        type="button"
+                        data-testid="reset-strum-instrument"
+                        title="Ripristina timbro Arpa Omnichord predefinito"
+                        onClick={handleResetStrumInstrument}
+                        className={`px-1.5 py-0.5 text-[10px] font-extrabold normal-case cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+                          isRiso
+                            ? 'border border-[#FAF7F0]/45 bg-[#2A2A2A] text-[#FAF7F0] hover:bg-[#383838]'
+                            : 'rounded bg-white/10 text-white/90 hover:bg-white/20'
+                        }`}
+                      >
+                        <RotateCcw className="h-2.5 w-2.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* 10 Shared Instruments Selector */}
+                  <div
+                    role="group"
+                    aria-label="Strumento note Strumplate"
+                    data-testid="omnichord-instrument-selector"
+                    className="grid grid-cols-5 gap-1 mb-2"
+                  >
+                    {OMNICHORD_STRUM_INSTRUMENTS.map((inst) => {
+                      const active = strumInstrument === inst.id;
+                      return (
+                        <button
+                          key={inst.id}
+                          type="button"
+                          data-testid={`omnichord-inst-${inst.id}`}
+                          title={inst.desc}
+                          aria-pressed={active}
+                          onClick={() => handleSelectStrumInstrument(inst.id)}
+                          className={`min-h-[28px] px-1 py-1 text-[9px] sm:text-[10px] font-extrabold truncate cursor-pointer ${
+                            isRiso
+                              ? `border ${
+                                  active
+                                    ? 'border-[#FFB511] bg-[#FFB511] text-[#181818]'
+                                    : inst.group === 'electronic'
+                                      ? 'border-[#FF48B0]/55 bg-[#2A2036] text-[#FAF7F0]'
+                                      : 'border-[#FAF7F0]/35 bg-[#2A2A2A] text-[#FAF7F0]'
+                                }`
+                              : `rounded-md ${
+                                  active
+                                    ? 'bg-[#FFB511] text-[#1E242E]'
+                                    : inst.group === 'electronic'
+                                      ? 'bg-[#FF48B0]/20 text-white/95'
+                                      : 'bg-white/10 text-white/85'
+                                }`
+                          }`}
+                        >
+                          {inst.shortLabel}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div
+                    ref={strumRef}
+                    data-testid="omnichord-strumplate"
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      isStrummingRef.current = true;
+                      activeStrumPointerRef.current = e.pointerId;
+                      lastStrumIdxRef.current = null;
+                      try {
+                        e.currentTarget.setPointerCapture?.(e.pointerId);
+                      } catch {
+                        // ignore
+                      }
+                      handleStrumCoords(e.clientX, e.clientY);
+                    }}
+                    onPointerMove={(e) => {
+                      if (isStrummingRef.current || e.buttons > 0) {
+                        handleStrumCoords(e.clientX, e.clientY);
+                      }
+                    }}
+                    onPointerUp={(e) => endStrum(e.pointerId)}
+                    onPointerCancel={(e) => endStrum(e.pointerId)}
+                    onPointerLeave={(e) => {
+                      if (!e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                        endStrum(e.pointerId);
+                      }
+                    }}
+                    className={`touch-none select-none p-1.5 overflow-hidden ${
+                      layoutMode === 'one_hand'
+                        ? 'flex flex-row items-stretch justify-between gap-1 h-28 w-full cursor-ew-resize'
+                        : 'flex flex-col justify-between gap-[2px] h-[238px] w-full cursor-ns-resize'
+                    } ${isRiso ? 'border border-[#FAF7F0]/30 bg-[#252525]' : 'rounded-xl bg-black/35'}`}
+                  >
+                    {stringIndices.map((idx) => (
+                      <div
+                        key={idx}
+                        ref={(node) => {
+                          stringElRefs.current[idx] = node;
+                        }}
+                        className={`${
+                          layoutMode === 'one_hand'
+                            ? 'flex-1 h-full flex flex-col items-center justify-between py-1.5'
+                            : 'w-full flex-1 min-h-0 flex items-center justify-between px-2 leading-none overflow-hidden'
+                        } ${isRiso ? '' : 'rounded-sm'}`}
+                        style={{
+                          backgroundColor: defaultStringBg(idx),
+                          transition: 'background-color 90ms ease-out',
+                        }}
+                      >
+                        <span className="text-[9px] font-bold opacity-65 tabular-nums pointer-events-none">
+                          {idx + 1}
+                        </span>
+                        <span
+                          className={`pointer-events-none ${
+                            layoutMode === 'one_hand'
+                              ? 'w-[1px] flex-1 my-1 bg-white/35'
+                              : 'h-[1px] flex-1 mx-2 bg-white/35'
+                          }`}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Melodic Surface Switcher (Keyboard / Theremin / Both) */}
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider opacity-70 mr-1">
+                    Superficie Melodica:
+                  </span>
+                  {(
+                    [
+                      { id: 'keyboard', label: 'Tastiera 2 Ottave' },
+                      { id: 'theremin', label: 'Theremin XY' },
+                      { id: 'both', label: 'Entrambi' },
+                    ] as const
+                  ).map((sub) => {
+                    const active = playSubView === sub.id;
+                    return (
+                      <button
+                        key={sub.id}
+                        type="button"
+                        data-testid={`play-subview-${sub.id}`}
+                        onClick={() => setPlaySubView(sub.id)}
+                        className={`min-h-[32px] px-2.5 py-1 text-[11px] font-extrabold cursor-pointer ${
+                          isRiso
+                            ? `border border-[#181818] ${
+                                active ? 'bg-[#181818] text-[#FFB511]' : 'bg-[#FAF7F0] text-[#181818]'
+                              }`
+                            : `rounded-lg border ${
+                                active
+                                  ? 'bg-[#1E242E] text-white border-transparent'
+                                  : 'bg-white/80 text-[#1E242E] border-black/15'
+                              }`
+                        }`}
+                      >
+                        {sub.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {(playSubView === 'keyboard' || playSubView === 'both') && (
+                  <PianoStudioSection
+                    themeStyle={themeStyle}
+                    octaveShift={keyboardOctave}
+                    onChangeOctaveShift={(shift) => {
+                      engineRef.current?.stopAllKeyboardNotes();
+                      setKeyboardOctave(shift);
+                    }}
+                    keyboardInstrument={keyboardInstrument}
+                    onSelectInstrument={(inst) => {
+                      keyboardInstrumentRef.current = inst;
+                      setKeyboardInstrument(inst);
+                      getEngine().unlock();
+                    }}
+                    keyboardFx={keyboardFx}
+                    onChangeKeyboardFx={setKeyboardFx}
+                    onResetKeyboard={handleResetKeyboard}
+                    keyElRefs={keyElRefs}
+                    onPressKey={pressPianoKey}
+                    onReleaseKey={releasePianoKey}
+                  />
+                )}
+
+                {(playSubView === 'theremin' || playSubView === 'both') && (
+                  <ThereminPad
+                    themeStyle={themeStyle}
+                    selectedChord={selectedChord}
+                    getEngine={getEngine}
+                  />
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* ===================== TAB 2: COMPONI ===================== */}
+          {activeTab === 'compose' && (
+            <SongSequencerSection
+              themeStyle={themeStyle}
+              chordBank={chordBank}
+              chordById={chordById}
+              timeline={timeline}
+              drumPatterns={drumPatterns}
+              selectedDrumPatternId={selectedDrumPatternId}
+              bpm={bpm}
+              chordPlaying={songPlaying}
+              drumPlaying={drumEnabled}
+              activeHighlight={activeSongHighlight}
+              draftChordId={draftChordId}
+              draftDuration={draftDuration}
+              onChangeDraftChordId={setDraftChordId}
+              onChangeDraftDuration={setDraftDuration}
+              onToggleChordsPlay={handleToggleChordsOnly}
+              onToggleFullSongPlay={handleToggleFullSong}
+              onApplyPreset={handleApplyPreset}
+              onLoadDemo={handleLoadSong}
+              onClearTimeline={() => {
+                timelineRef.current = [];
+                setTimeline([]);
+              }}
+              onAddRootBlock={handleAddRootBlock}
+              onQuickAddChord={handleQuickAddChord}
+              onAddLoopGroup={handleAddLoopGroup}
+              onAddBlockToLoopGroup={handleAddBlockToLoopGroup}
+              onRemoveRootItem={(uid) =>
+                updateTimeline((prev) => prev.filter((it) => it.uid !== uid))
+              }
+              onRemoveBlockFromGroup={(groupUid, blockUid) =>
+                updateTimeline((prev) =>
+                  prev.map((it) =>
+                    it.kind === 'loop' && it.uid === groupUid
+                      ? { ...it, blocks: it.blocks.filter((b) => b.uid !== blockUid) }
+                      : it
+                  )
+                )
+              }
+              onDuplicateRootItem={(uid) =>
+                updateTimeline((prev) => duplicateSongTimelineItem(prev, uid, () => nextUid('dup')))
+              }
+              onDuplicateGroupBlock={(groupUid, blockUid) =>
+                updateTimeline((prev) =>
+                  duplicateBlockInLoopGroup(prev, groupUid, blockUid, () => nextUid('dup'))
+                )
+              }
+              onChangeBlockChord={(groupUid, blockUid, nextChordId) =>
+                updateTimeline((prev) =>
+                  prev.map((it) => {
+                    if (groupUid === null && it.kind === 'block' && it.uid === blockUid) {
+                      return { ...it, chordId: nextChordId };
+                    }
+                    if (it.kind === 'loop' && it.uid === groupUid) {
+                      return {
+                        ...it,
+                        blocks: it.blocks.map((b) =>
+                          b.uid === blockUid ? { ...b, chordId: nextChordId } : b
+                        ),
+                      };
+                    }
+                    return it;
+                  })
+                )
+              }
+              onCycleBlockDuration={(groupUid, blockUid) =>
+                updateTimeline((prev) =>
+                  prev.map((it) => {
+                    if (groupUid === null && it.kind === 'block' && it.uid === blockUid) {
+                      return { ...it, duration: cycleChordDuration(it.duration) };
+                    }
+                    if (it.kind === 'loop' && it.uid === groupUid) {
+                      return {
+                        ...it,
+                        blocks: it.blocks.map((b) =>
+                          b.uid === blockUid ? { ...b, duration: cycleChordDuration(b.duration) } : b
+                        ),
+                      };
+                    }
+                    return it;
+                  })
+                )
+              }
+              onChangeItemDrumPattern={(groupUid, itemUid, drumPatternId) =>
+                updateTimeline((prev) =>
+                  prev.map((it) => {
+                    if (groupUid === null && it.uid === itemUid) {
+                      return { ...it, drumPatternId };
+                    }
+                    if (it.kind === 'loop' && it.uid === groupUid) {
+                      return {
+                        ...it,
+                        blocks: it.blocks.map((b) =>
+                          b.uid === itemUid ? { ...b, drumPatternId } : b
+                        ),
+                      };
+                    }
+                    return it;
+                  })
+                )
+              }
+              onChangeLoopRepeatCount={(groupUid, repeatCount) =>
+                updateTimeline((prev) =>
+                  prev.map((it) =>
+                    it.kind === 'loop' && it.uid === groupUid ? { ...it, repeatCount } : it
+                  )
+                )
+              }
+              onMoveRootItem={(uid, delta) =>
+                updateTimeline((prev) => moveRootTimelineItemByDelta(prev, uid, delta))
+              }
+              onMoveGroupBlock={(groupUid, blockUid, delta) =>
+                updateTimeline((prev) => moveBlockInsideGroupByDelta(prev, groupUid, blockUid, delta))
+              }
+              onDropReorderRoot={(srcUid, targetUid) =>
+                updateTimeline((prev) => reorderRootTimelineItems(prev, srcUid, targetUid))
+              }
+              onDropMoveBlock={(blockUid, fromGroupUid, targetGroupUid, targetUid) =>
+                updateTimeline((prev) =>
+                  moveBlockAcrossTimeline(prev, blockUid, fromGroupUid, targetGroupUid, targetUid)
+                )
+              }
+            />
+          )}
+
+          {/* ===================== TAB 3: PIANO ROLL (ACCORDI) ===================== */}
+          {activeTab === 'roll' && (
+            <ChordLockPianoRollSection
+              themeStyle={themeStyle}
+              activeChord={selectedChord}
+              melodyEnabled={melodyEnabled}
+              melodyInstrument={melodyInstrument}
+              melodyGrid={melodyGrid}
+              melodyStepDotRefs={melodyStepDotRefs}
+              isClockPlaying={songPlaying || drumEnabled}
+              onToggleMelody={handleToggleMelodyEnabled}
+              onChangeInstrument={(inst) => {
+                melodyInstrumentRef.current = inst;
+                setMelodyInstrument(inst);
+              }}
+              onToggleCell={handleToggleMelodyCell}
+              onApplyPreset={handleApplyMelodyPreset}
+              onClearGrid={handleClearMelodyGrid}
+              onPreviewChordFreq={handlePreviewMelodyFreq}
+              onToggleStartClock={handleToggleRollClock}
+            />
+          )}
+
+          {/* ===================== TAB 4: BATTERIA ===================== */}
+          {activeTab === 'drums' && (
+            <DrumMachineSection
+              themeStyle={themeStyle}
+              drumPatterns={drumPatterns}
+              selectedDrumPatternId={selectedDrumPatternId}
+              activeSongDrumPatternId={activeSongHighlight?.resolvedDrumPatternId ?? null}
+              songPlaying={songPlaying}
+              drumEnabled={drumEnabled}
+              drumVolume={mixer.drum}
+              bpm={bpm}
+              rollStepDotRefs={rollStepDotRefs}
+              onSelectPattern={(id) => {
+                selectedDrumPatternIdRef.current = id;
+                setSelectedDrumPatternId(id);
+              }}
+              onRenamePattern={handleRenameDrumPattern}
+              onDuplicatePattern={handleDuplicateActiveDrumPattern}
+              onDeletePattern={handleDeleteDrumPattern}
+              onSelectGenre={handleSelectDrumGenreForActiveSlot}
+              onCopyGenreToRoll={handleCopyGenreToRoll}
+              onApplyQuickFill={handleApplyQuickFill}
+              onToggleRollCell={handleToggleRollCell}
+              onResetRollGrid={handleResetActiveRollGrid}
+              onToggleDrums={handleToggleDrums}
+              onChangeDrumVolume={(vol) => setMixer((prev) => ({ ...prev, drum: vol }))}
+              onChangeBpm={(nextBpm) => {
+                bpmRef.current = nextBpm;
+                setBpm(nextBpm);
+              }}
+              onResetDrumSettings={handleResetDrumSettings}
+            />
+          )}
+
+          {/* ===================== TAB 4: MIXER & FILE ===================== */}
+          {activeTab === 'mixer' && (
+            <div className="flex flex-col gap-3">
+              <StudioMixerPanel
+                themeStyle={themeStyle}
+                mixer={mixer}
+                onChangeMixer={setMixer}
+                onResetMixer={handleResetMixer}
+                savedSongs={savedSongs}
+                activeSongId={activeSongId}
+                onSaveSong={handleSaveSong}
+                onLoadSong={handleLoadSong}
+                onDeleteSavedSong={handleDeleteSavedSong}
+              />
+
+              <StudioExportImportPanel
+                themeStyle={themeStyle}
+                isRecording={isRecording}
+                recordElapsedSec={recordElapsedSec}
+                recordingSupported={recordingSupported}
+                isExportingWav={isExportingWav}
+                feedback={ioFeedback}
+                onDismissFeedback={() => setIoFeedback(null)}
+                onToggleRecord={handleToggleRecord}
+                onExportWav={handleExportWav}
+                onExportJson={handleExportJson}
+                onImportJsonFile={handleImportJsonFile}
+                onExportMidi={handleExportMidi}
+                onImportMidiFile={handleImportMidiFile}
+              />
             </div>
           )}
         </div>
 
-        {/* Row 3: Unified Song Sequencer (Single Blocks + Loop Groups + Drum Switching + Drag & Drop) */}
-        <SongSequencerSection
-          themeStyle={themeStyle}
-          chordBank={chordBank}
-          chordById={chordById}
-          timeline={timeline}
-          drumPatterns={drumPatterns}
-          chordPlaying={songPlaying}
-          drumPlaying={drumEnabled}
-          activeHighlight={activeSongHighlight}
-          draftChordId={draftChordId}
-          draftDuration={draftDuration}
-          onChangeDraftChordId={setDraftChordId}
-          onChangeDraftDuration={setDraftDuration}
-          onToggleChordsPlay={handleToggleChordsOnly}
-          onToggleFullSongPlay={handleToggleFullSong}
-          onApplyPreset={handleApplyPreset}
-          onClearTimeline={() => {
-            timelineRef.current = [];
-            setTimeline([]);
-          }}
-          onAddRootBlock={handleAddRootBlock}
-          onAddLoopGroup={handleAddLoopGroup}
-          onAddBlockToLoopGroup={handleAddBlockToLoopGroup}
-          onRemoveRootItem={(uid) =>
-            updateTimeline((prev) => prev.filter((it) => it.uid !== uid))
-          }
-          onRemoveBlockFromGroup={(groupUid, blockUid) =>
-            updateTimeline((prev) =>
-              prev.map((it) =>
-                it.kind === 'loop' && it.uid === groupUid
-                  ? { ...it, blocks: it.blocks.filter((b) => b.uid !== blockUid) }
-                  : it
-              )
-            )
-          }
-          onDuplicateRootItem={(uid) =>
-            updateTimeline((prev) => duplicateSongTimelineItem(prev, uid, () => nextUid('dup')))
-          }
-          onDuplicateGroupBlock={(groupUid, blockUid) =>
-            updateTimeline((prev) =>
-              duplicateBlockInLoopGroup(prev, groupUid, blockUid, () => nextUid('dup'))
-            )
-          }
-          onChangeBlockChord={(groupUid, blockUid, nextChordId) =>
-            updateTimeline((prev) =>
-              prev.map((it) => {
-                if (groupUid === null && it.kind === 'block' && it.uid === blockUid) {
-                  return { ...it, chordId: nextChordId };
-                }
-                if (it.kind === 'loop' && it.uid === groupUid) {
-                  return {
-                    ...it,
-                    blocks: it.blocks.map((b) =>
-                      b.uid === blockUid ? { ...b, chordId: nextChordId } : b
-                    ),
-                  };
-                }
-                return it;
-              })
-            )
-          }
-          onCycleBlockDuration={(groupUid, blockUid) =>
-            updateTimeline((prev) =>
-              prev.map((it) => {
-                if (groupUid === null && it.kind === 'block' && it.uid === blockUid) {
-                  return { ...it, duration: cycleChordDuration(it.duration) };
-                }
-                if (it.kind === 'loop' && it.uid === groupUid) {
-                  return {
-                    ...it,
-                    blocks: it.blocks.map((b) =>
-                      b.uid === blockUid ? { ...b, duration: cycleChordDuration(b.duration) } : b
-                    ),
-                  };
-                }
-                return it;
-              })
-            )
-          }
-          onChangeItemDrumPattern={(groupUid, itemUid, drumPatternId) =>
-            updateTimeline((prev) =>
-              prev.map((it) => {
-                if (groupUid === null && it.uid === itemUid) {
-                  return { ...it, drumPatternId };
-                }
-                if (it.kind === 'loop' && it.uid === groupUid) {
-                  return {
-                    ...it,
-                    blocks: it.blocks.map((b) =>
-                      b.uid === itemUid ? { ...b, drumPatternId } : b
-                    ),
-                  };
-                }
-                return it;
-              })
-            )
-          }
-          onChangeLoopRepeatCount={(groupUid, repeatCount) =>
-            updateTimeline((prev) =>
-              prev.map((it) =>
-                it.kind === 'loop' && it.uid === groupUid ? { ...it, repeatCount } : it
-              )
-            )
-          }
-          onMoveRootItem={(uid, delta) =>
-            updateTimeline((prev) => moveRootTimelineItemByDelta(prev, uid, delta))
-          }
-          onMoveGroupBlock={(groupUid, blockUid, delta) =>
-            updateTimeline((prev) => moveBlockInsideGroupByDelta(prev, groupUid, blockUid, delta))
-          }
-          onDropReorderRoot={(srcUid, targetUid) =>
-            updateTimeline((prev) => reorderRootTimelineItems(prev, srcUid, targetUid))
-          }
-          onDropMoveBlock={(blockUid, fromGroupUid, targetGroupUid, targetUid) =>
-            updateTimeline((prev) =>
-              moveBlockAcrossTimeline(prev, blockUid, fromGroupUid, targetGroupUid, targetUid)
-            )
-          }
-        />
-
-        {/* Row 4: 36 Chords + 14-String Strumplate (10 Instruments!) */}
-        <div
-          data-testid="omnichord-instrument-body"
-          data-layout={layoutMode}
-          className={
-            layoutMode === 'two_hands'
-              ? 'mt-2.5 grid grid-cols-1 md:grid-cols-[2fr_1.15fr] gap-2.5 items-stretch'
-              : 'mt-2.5 flex flex-col gap-2.5'
-          }
+        {/* MOBILE FIXED BOTTOM THUMB TAB BAR (< md) */}
+        <nav
+          aria-label="Navigazione mobile Omnichord"
+          className={`md:hidden shrink-0 grid grid-cols-5 border-t-2 ${
+            isRiso
+              ? 'border-[#181818] bg-[#EFE9DA] dark:bg-[#191D2B]'
+              : 'border-black/15 dark:border-white/15 bg-white/95 dark:bg-[#181C26]/95 backdrop-blur'
+          }`}
         >
-          {/* 36 Chords Matrix */}
-          <div
-            className={`p-2.5 sm:p-3 ${
-              isRiso
-                ? 'border-2 border-[#181818] bg-[#F4EFE3] dark:bg-[#222638]'
-                : 'rounded-2xl bg-black/5 dark:bg-white/5 border border-black/10'
-            }`}
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider opacity-75 mb-1.5">
-              <span>
-                1. 36 Accordi Reali ({songPlaying ? 'In loop canzone' : holdEnabled ? 'Hold Attivo' : 'Premi e tieni'})
-              </span>
-              <span className="text-[10px] opacity-80">Timbro FX: {activePreset.label}</span>
-            </div>
-
-            {layoutMode === 'one_hand' ? (
-              <div className="space-y-1.5">
-                {QUALITY_ROWS.map((row) => (
-                  <div key={row.quality} className="space-y-1">
-                    <div className="text-[10px] font-extrabold uppercase opacity-70">
-                      {row.label}
-                    </div>
-                    <div className="grid grid-cols-6 gap-1">
-                      {OMNICHORD_ROOTS.map((root) => {
-                        const chord = chordBank.find(
-                          (c) => c.root === root && c.quality === row.quality
-                        )!;
-                        const active = selectedChord.id === chord.id;
-                        const lit = active && isSustaining;
-                        return (
-                          <button
-                            key={chord.id}
-                            type="button"
-                            data-testid={`chord-${chord.id}`}
-                            onPointerDown={(e) => handleChordDown(chord, e)}
-                            onPointerUp={handleChordUpOrCancel}
-                            onPointerCancel={handleChordUpOrCancel}
-                            className={`h-9 text-xs font-extrabold text-center cursor-pointer select-none touch-none transition-transform ${
-                              isRiso
-                                ? `border-2 border-[#181818] ${
-                                    active
-                                      ? 'text-white shadow-[2px_2px_0_#181818]'
-                                      : 'bg-[#FAF7F0] text-[#181818]'
-                                  }`
-                                : `rounded-lg border ${
-                                    active
-                                      ? 'text-white shadow-md scale-[1.03] border-transparent'
-                                      : 'bg-white text-[#1E242E] border-black/15'
-                                  }`
-                            } ${lit ? 'ring-2 ring-[#FFB511]' : ''}`}
-                            style={active ? { backgroundColor: chord.color } : undefined}
-                          >
-                            {chord.name}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <div className="min-w-[500px] space-y-1.5">
-                  <div className="grid grid-cols-[50px_repeat(12,minmax(0,1fr))] gap-1 text-center text-[10px] font-extrabold opacity-70">
-                    <div />
-                    {OMNICHORD_ROOTS.map((r) => (
-                      <div key={r}>{r}</div>
-                    ))}
-                  </div>
-
-                  {QUALITY_ROWS.map((row) => (
-                    <div
-                      key={row.quality}
-                      className="grid grid-cols-[50px_repeat(12,minmax(0,1fr))] gap-1 items-center"
-                    >
-                      <div className="text-[10px] font-extrabold uppercase opacity-80 pr-1">
-                        {row.label}
-                      </div>
-                      {OMNICHORD_ROOTS.map((root) => {
-                        const chord = chordBank.find(
-                          (c) => c.root === root && c.quality === row.quality
-                        )!;
-                        const active = selectedChord.id === chord.id;
-                        const lit = active && isSustaining;
-                        return (
-                          <button
-                            key={chord.id}
-                            type="button"
-                            data-testid={`chord-${chord.id}`}
-                            onPointerDown={(e) => handleChordDown(chord, e)}
-                            onPointerUp={handleChordUpOrCancel}
-                            onPointerCancel={handleChordUpOrCancel}
-                            className={`h-10 px-0.5 text-[11px] font-extrabold text-center cursor-pointer select-none touch-none transition-transform ${
-                              isRiso
-                                ? `border-2 border-[#181818] ${
-                                    active
-                                      ? 'text-white shadow-[2px_2px_0_#181818] -translate-y-0.5'
-                                      : 'bg-[#FAF7F0] text-[#181818] hover:bg-white'
-                                  }`
-                                : `rounded-lg border ${
-                                    active
-                                      ? 'text-white shadow-md scale-[1.04] border-transparent'
-                                      : 'bg-white text-[#1E242E] border-black/15 hover:bg-white/90'
-                                  }`
-                            } ${lit ? 'ring-2 ring-[#FFB511]' : ''}`}
-                            style={active ? { backgroundColor: chord.color } : undefined}
-                          >
-                            {chord.name}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* 14-String Strumplate + 10 Shared Instruments (6 Classic + 4 Electronic) */}
-          <div
-            className={`p-2.5 sm:p-3 flex flex-col justify-between ${
-              isRiso
-                ? 'border-2 border-[#181818] bg-[#181818] text-[#FAF7F0]'
-                : 'rounded-2xl bg-[#1E242E] text-white shadow-inner'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2 text-xs font-extrabold uppercase tracking-wider mb-1.5">
-              <span className="flex items-center gap-1.5">
-                <Sparkles className="h-3.5 w-3.5 text-[#FFB511]" />
-                2. Strumplate (14 corde)
-              </span>
-              <div className="flex items-center gap-2">
-                <span className="text-[#FFB511]">{selectedChord.name}</span>
-                <button
-                  type="button"
-                  data-testid="reset-strum-instrument"
-                  title="Ripristina timbro Arpa Omnichord predefinito"
-                  onClick={handleResetStrumInstrument}
-                  className={`px-1.5 py-0.5 text-[10px] font-extrabold normal-case cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
-                    isRiso
-                      ? 'border border-[#FAF7F0]/45 bg-[#2A2A2A] text-[#FAF7F0] hover:bg-[#383838]'
-                      : 'rounded bg-white/10 text-white/90 hover:bg-white/20'
-                  }`}
-                >
-                  <RotateCcw className="h-2.5 w-2.5" />
-                  <span>Default</span>
-                </button>
-              </div>
-            </div>
-
-            {/* 10 Shared Instruments Selector for Strumplate */}
-            <div
-              role="group"
-              aria-label="Strumento note Strumplate"
-              data-testid="omnichord-instrument-selector"
-              className="grid grid-cols-5 gap-1 mb-2"
-            >
-              {OMNICHORD_STRUM_INSTRUMENTS.map((inst) => {
-                const active = strumInstrument === inst.id;
-                return (
-                  <button
-                    key={inst.id}
-                    type="button"
-                    data-testid={`omnichord-inst-${inst.id}`}
-                    title={inst.desc}
-                    aria-pressed={active}
-                    onClick={() => handleSelectStrumInstrument(inst.id)}
-                    className={`px-1 py-1 text-[9px] sm:text-[10px] font-extrabold truncate cursor-pointer transition-colors ${
-                      isRiso
-                        ? `border ${
-                            active
-                              ? 'border-[#FFB511] bg-[#FFB511] text-[#181818]'
-                              : inst.group === 'electronic'
-                                ? 'border-[#FF48B0]/55 bg-[#2A2036] text-[#FAF7F0] hover:bg-[#3A2B4C]'
-                                : 'border-[#FAF7F0]/35 bg-[#2A2A2A] text-[#FAF7F0] hover:bg-[#383838]'
-                          }`
-                        : `rounded-md ${
-                            active
-                              ? 'bg-[#FFB511] text-[#1E242E] shadow-sm'
-                              : inst.group === 'electronic'
-                                ? 'bg-[#FF48B0]/20 text-white/95 hover:bg-[#FF48B0]/35'
-                                : 'bg-white/10 text-white/85 hover:bg-white/20'
-                          }`
-                    }`}
-                  >
-                    {inst.shortLabel}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div
-              ref={strumRef}
-              data-testid="omnichord-strumplate"
-              onPointerDown={(e) => {
-                e.preventDefault();
-                isStrummingRef.current = true;
-                activeStrumPointerRef.current = e.pointerId;
-                lastStrumIdxRef.current = null;
-                try {
-                  e.currentTarget.setPointerCapture?.(e.pointerId);
-                } catch {
-                  // ignore
-                }
-                handleStrumCoords(e.clientX, e.clientY);
-              }}
-              onPointerMove={(e) => {
-                if (isStrummingRef.current || e.buttons > 0) {
-                  handleStrumCoords(e.clientX, e.clientY);
-                }
-              }}
-              onPointerUp={(e) => endStrum(e.pointerId)}
-              onPointerCancel={(e) => endStrum(e.pointerId)}
-              onPointerLeave={(e) => {
-                if (!e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-                  endStrum(e.pointerId);
-                }
-              }}
-              className={`touch-none select-none p-1.5 ${
-                layoutMode === 'one_hand'
-                  ? 'flex flex-row items-stretch justify-between gap-1 h-24 w-full cursor-ew-resize'
-                  : 'flex flex-col justify-between gap-0.5 h-52 w-full cursor-ns-resize'
-              } ${isRiso ? 'border border-[#FAF7F0]/30 bg-[#252525]' : 'rounded-xl bg-black/35'}`}
-            >
-              {stringIndices.map((idx) => (
-                <div
-                  key={idx}
-                  ref={(node) => {
-                    stringElRefs.current[idx] = node;
-                  }}
-                  className={`${
-                    layoutMode === 'one_hand'
-                      ? 'flex-1 h-full flex flex-col items-center justify-between py-1.5'
-                      : 'w-full flex-1 flex items-center justify-between px-2'
-                  } ${isRiso ? '' : 'rounded-sm'}`}
-                  style={{
-                    backgroundColor: defaultStringBg(idx),
-                    transition: 'background-color 90ms ease-out',
-                  }}
-                >
-                  <span className="text-[9px] font-bold opacity-65 tabular-nums pointer-events-none">
-                    {idx + 1}
-                  </span>
-                  <span
-                    className={`pointer-events-none ${
-                      layoutMode === 'one_hand'
-                        ? 'w-[1px] flex-1 my-1 bg-white/35'
-                        : 'h-[1px] flex-1 mx-2 bg-white/35'
-                    }`}
-                  />
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        {/* Row 5: Interactive Theremin Simulator (XY Pad + Antennas + Luminous Trail + Chord Snap) */}
-        <div className="mt-2.5">
-          <ThereminPad
-            themeStyle={themeStyle}
-            selectedChord={selectedChord}
-            getEngine={getEngine}
-          />
-        </div>
-
-        {/* Row 6: 2-Octave Chromatic Melodic Keyboard (24 keys + 10 shared instruments + Dedicated Keyboard FX) */}
-        <PianoStudioSection
-          themeStyle={themeStyle}
-          octaveShift={keyboardOctave}
-          onChangeOctaveShift={(shift) => {
-            engineRef.current?.stopAllKeyboardNotes();
-            setKeyboardOctave(shift);
-          }}
-          keyboardInstrument={keyboardInstrument}
-          onSelectInstrument={(inst) => {
-            keyboardInstrumentRef.current = inst;
-            setKeyboardInstrument(inst);
-            getEngine().unlock();
-          }}
-          keyboardFx={keyboardFx}
-          onChangeKeyboardFx={setKeyboardFx}
-          onResetKeyboard={handleResetKeyboard}
-          keyElRefs={keyElRefs}
-          onPressKey={pressPianoKey}
-          onReleaseKey={releasePianoKey}
-        />
-
-        {/* Row 7: Analog Studio Console Mixer (7 Vertical Faders) + Song Archive & 2 Ready Demo Songs */}
-        <StudioMixerPanel
-          themeStyle={themeStyle}
-          mixer={mixer}
-          onChangeMixer={setMixer}
-          onResetMixer={handleResetMixer}
-          savedSongs={savedSongs}
-          activeSongId={activeSongId}
-          onSaveSong={handleSaveSong}
-          onLoadSong={handleLoadSong}
-          onDeleteSavedSong={handleDeleteSavedSong}
-        />
+          {STUDIO_TABS.map((tab) => {
+            const active = activeTab === tab.id;
+            const Icon =
+              tab.id === 'play'
+                ? Music
+                : tab.id === 'compose'
+                  ? ListMusic
+                  : tab.id === 'roll'
+                    ? Grid3x3
+                    : tab.id === 'drums'
+                      ? Drum
+                      : Sliders;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                data-testid={`mobile-tab-${tab.id}`}
+                aria-current={active ? 'page' : undefined}
+                onClick={() => setActiveTab(tab.id)}
+                className={`min-h-[54px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-extrabold cursor-pointer transition-colors ${
+                  active
+                    ? isRiso
+                      ? 'bg-[#181818] text-[#FFB511]'
+                      : 'bg-[#1E242E] text-white'
+                    : 'opacity-75'
+                }`}
+              >
+                <Icon className="h-4 w-4" />
+                <span>{tab.shortLabel}</span>
+              </button>
+            );
+          })}
+        </nav>
       </div>
     </div>
   );

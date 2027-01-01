@@ -289,10 +289,18 @@ test('Tiro ai Barattoli Risograph computes 3D launch velocity and payouts', () =
   assert.deepEqual(calculateCansPayout(9, 14, '2p', true), { winner: 'p2', coinsAwarded: 35 });
 });
 
-test('Omnichord Drum Machine exposes 4 genres, duplicable pattern slots, 10 shared instruments, and swing timing', () => {
-  assert.equal(DRUM_GENRE_PATTERNS.length, 4);
+test('Omnichord Drum Machine exposes 7 genres, duplicable pattern slots, 10 shared instruments, and swing timing', () => {
+  assert.equal(DRUM_GENRE_PATTERNS.length, 7);
   const ids = DRUM_GENRE_PATTERNS.map((g) => g.id);
-  assert.deepEqual(ids, ['synthpop_80s', 'bossa_nova', 'lofi_hiphop', 'electro_techno']);
+  assert.deepEqual(ids, [
+    'synthpop_80s',
+    'bossa_nova',
+    'lofi_hiphop',
+    'electro_techno',
+    'psytrance',
+    'downtempo',
+    'dance_hype',
+  ]);
 
   for (const genre of DRUM_GENRE_PATTERNS) {
     assert.ok(genre.defaultBpm >= OMNICHORD_MIN_BPM && genre.defaultBpm <= OMNICHORD_MAX_BPM);

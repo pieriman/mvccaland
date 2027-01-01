@@ -26,7 +26,6 @@ import {
   Flag,
   Megaphone,
   EyeOff,
-  Users,
   RotateCw,
   X,
 } from 'lucide-react';
@@ -90,8 +89,16 @@ import { MvccaMultiplayerClient } from './services/multiplayerService';
 import {
   MultiplayerChatMessage,
   MultiplayerStatus,
+  PresencePlayerMeta,
   RemoteLeaderboardEntry,
 } from './types/multiplayer';
+import {
+  INITIAL_CHAT_NOTIFICATION_STATE,
+  ChatNotificationEvent,
+  ChatNotificationState,
+  extractOnlineParticipants,
+  reduceChatNotificationState,
+} from './utils/chatInteraction';
 import { generateFallbackNickname, validateNickname } from './utils/profanityFilter';
 import { normalizeShirtColor, pickRandomShirtColor } from './utils/shirtPalette';
 import {
@@ -111,6 +118,7 @@ import { ArtworkModal } from './components/ArtworkModal';
 import { OmnichordModal } from './components/OmnichordModal';
 import { NicknameModal } from './components/NicknameModal';
 import { MultiplayerChatBox } from './components/MultiplayerChatBox';
+import { OnlineParticipantsButton } from './components/OnlineParticipantsButton';
 import { GhigliottinaModal } from './games/components/GhigliottinaModal';
 import { RuotaBriefModal } from './games/components/RuotaBriefModal';
 import { CorsaChianineModal } from './games/components/CorsaChianineModal';
@@ -426,11 +434,44 @@ export default function App() {
   const [showNicknameModal, setShowNicknameModal] = useState<boolean>(false);
   const [mpStatus, setMpStatus] = useState<MultiplayerStatus>('offline');
   const [mpOnlineCount, setMpOnlineCount] = useState<number>(1);
+  const [mpParticipants, setMpParticipants] = useState<PresencePlayerMeta[]>(() =>
+    extractOnlineParticipants({}, {
+      id: clientIdRef.current,
+      nickname: initialSavedNickRef.current ?? 'Creativo',
+      zone: 'island',
+      shirtColor,
+      bestLapMs: null,
+    })
+  );
   const [showRemotePlayers, setShowRemotePlayers] = useState<boolean>(true);
   const [chatMuted, setChatMuted] = useState<boolean>(false);
   const chatMutedRef = useRef<boolean>(false);
   const [chatMessages, setChatMessages] = useState<MultiplayerChatMessage[]>([]);
+  const [chatNotif, setChatNotif] = useState<ChatNotificationState>(
+    INITIAL_CHAT_NOTIFICATION_STATE
+  );
+  const chatNotifRef = useRef<ChatNotificationState>(INITIAL_CHAT_NOTIFICATION_STATE);
+  const [chatCelebrating, setChatCelebrating] = useState<boolean>(false);
+  const [chatCelebrationKey, setChatCelebrationKey] = useState<number>(0);
+  const celebrationTimerRef = useRef<number | null>(null);
   const [mpLeaderboard, setMpLeaderboard] = useState<RemoteLeaderboardEntry[]>([]);
+
+  const applyChatEvent = useCallback((event: ChatNotificationEvent) => {
+    const res = reduceChatNotificationState(chatNotifRef.current, event);
+    chatNotifRef.current = res.state;
+    setChatNotif(res.state);
+    if (res.shouldCelebrate) {
+      setChatCelebrationKey((k) => k + 1);
+      setChatCelebrating(true);
+      if (celebrationTimerRef.current !== null) {
+        window.clearTimeout(celebrationTimerRef.current);
+      }
+      celebrationTimerRef.current = window.setTimeout(() => {
+        setChatCelebrating(false);
+        celebrationTimerRef.current = null;
+      }, 1750);
+    }
+  }, []);
 
   const isRiso = themeStyle === 'riso';
 
@@ -864,7 +905,16 @@ export default function App() {
 
   useEffect(() => {
     chatMutedRef.current = chatMuted;
-  }, [chatMuted]);
+    applyChatEvent({ type: 'set_muted', muted: chatMuted });
+  }, [chatMuted, applyChatEvent]);
+
+  useEffect(() => {
+    return () => {
+      if (celebrationTimerRef.current !== null) {
+        window.clearTimeout(celebrationTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     engineRef.current?.setShowRemotePlayers(showRemotePlayers);
@@ -877,6 +927,9 @@ export default function App() {
       onStatusChange: (status, onlineCount) => {
         setMpStatus(status);
         setMpOnlineCount(onlineCount);
+      },
+      onParticipantsChange: (players) => {
+        setMpParticipants(players);
       },
       onRemotePose: (pose) => {
         if (pose.zone === 'island') {
@@ -894,6 +947,7 @@ export default function App() {
       onChatMessage: (msg) => {
         if (chatMutedRef.current) return;
         setChatMessages((prev) => [...prev.slice(-79), msg]);
+        applyChatEvent({ type: 'incoming_message' });
         engineRef.current?.showRemoteBubble(msg.senderId, msg.text);
         museumEngineRef.current?.showRemoteVisitorBubble(msg.senderId, msg.text);
       },
@@ -1502,10 +1556,18 @@ export default function App() {
       const res = client.sendChat(rawText, nickname, isEmote, shirtColor);
       if (res.ok) {
         setChatMessages((prev) => [...prev.slice(-79), res.msg]);
+        applyChatEvent({ type: 'self_message' });
       }
       return res;
     },
-    [nickname, shirtColor]
+    [nickname, shirtColor, applyChatEvent]
+  );
+
+  const handleChatOpenChange = useCallback(
+    (nextOpen: boolean) => {
+      applyChatEvent({ type: nextOpen ? 'open_chat' : 'close_chat' });
+    },
+    [applyChatEvent]
   );
 
   return (
@@ -1856,27 +1918,14 @@ export default function App() {
 
                 {/* Top-Right Utility Controls */}
                 <div className="flex flex-wrap items-center gap-1.5 pointer-events-auto">
-                  <div
-                    data-testid="mp-status-badge"
-                    className="riso-box px-2.5 py-1.5 text-[11px] font-extrabold flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                  >
-                    {mpStatus === 'online' ? (
-                      <>
-                        <span aria-hidden="true">🟢</span>
-                        <span className="tabular-nums">{mpOnlineCount} Online</span>
-                      </>
-                    ) : mpStatus === 'connecting' ? (
-                      <>
-                        <Users className="h-3.5 w-3.5 text-[#FFB511]" />
-                        <span>Connessione...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Users className="h-3.5 w-3.5 opacity-60" />
-                        <span>Modalità Offline</span>
-                      </>
-                    )}
-                  </div>
+                  <OnlineParticipantsButton
+                    status={mpStatus}
+                    onlineCount={mpOnlineCount}
+                    participants={mpParticipants}
+                    selfId={clientIdRef.current}
+                    themeStyle={themeStyle}
+                    variant="desktop"
+                  />
 
                   <button
                     type="button"
@@ -2360,6 +2409,11 @@ export default function App() {
                       messages={chatMessages}
                       chatMuted={chatMuted}
                       isOffline={mpStatus === 'offline'}
+                      open={chatNotif.open}
+                      onOpenChange={handleChatOpenChange}
+                      unreadCount={chatNotif.unreadCount}
+                      celebrating={chatCelebrating}
+                      celebrationKey={chatCelebrationKey}
                       onToggleMute={() => setChatMuted((m) => !m)}
                       onSendMessage={handleSendChat}
                     />
@@ -2588,6 +2642,11 @@ export default function App() {
                       messages={chatMessages}
                       chatMuted={chatMuted}
                       isOffline={mpStatus === 'offline'}
+                      open={chatNotif.open}
+                      onOpenChange={handleChatOpenChange}
+                      unreadCount={chatNotif.unreadCount}
+                      celebrating={chatCelebrating}
+                      celebrationKey={chatCelebrationKey}
                       onToggleMute={() => setChatMuted((m) => !m)}
                       onSendMessage={handleSendChat}
                     />
@@ -2738,29 +2797,15 @@ export default function App() {
                       <span aria-hidden="true">🪙</span>
                       <span>{coins}</span>
                     </div>
-                    <button
-                      type="button"
-                      data-testid="mp-status-badge"
-                      onClick={(e) => {
-                        e.currentTarget.blur();
-                        setShowNicknameModal(true);
-                      }}
-                      title={`@${nickname} · Tocca per cambiare nickname`}
-                      aria-label={`Stato multiplayer e nickname ${nickname}`}
-                      className="riso-box px-1.5 py-1 text-[10px] font-extrabold flex items-center gap-0.5 whitespace-nowrap shrink-0 tabular-nums cursor-pointer"
-                    >
-                      {mpStatus === 'online' ? (
-                        <>
-                          <span aria-hidden="true">🟢</span>
-                          <span>{mpOnlineCount}</span>
-                        </>
-                      ) : (
-                        <>
-                          <Users className="h-3 w-3 opacity-70" />
-                          <span>Off</span>
-                        </>
-                      )}
-                    </button>
+                    <OnlineParticipantsButton
+                      status={mpStatus}
+                      onlineCount={mpOnlineCount}
+                      participants={mpParticipants}
+                      selfId={clientIdRef.current}
+                      themeStyle={themeStyle}
+                      variant="mobile"
+                      onEditNickname={() => setShowNicknameModal(true)}
+                    />
                     {weather && (
                       <div
                         data-testid="weather-badge"
@@ -2945,6 +2990,11 @@ export default function App() {
                       messages={chatMessages}
                       chatMuted={chatMuted}
                       isOffline={mpStatus === 'offline'}
+                      open={chatNotif.open}
+                      onOpenChange={handleChatOpenChange}
+                      unreadCount={chatNotif.unreadCount}
+                      celebrating={chatCelebrating}
+                      celebrationKey={chatCelebrationKey}
                       onToggleMute={() => setChatMuted((m) => !m)}
                       onSendMessage={handleSendChat}
                     />
@@ -3543,22 +3593,14 @@ export default function App() {
                   <span aria-hidden="true">🪙</span>
                   <span>{coins}</span>
                 </div>
-                <div
-                  data-testid="mp-status-badge"
-                  className="riso-box px-2 py-0.5 text-[10px] font-extrabold flex items-center gap-0.5 whitespace-nowrap shrink-0 tabular-nums"
-                >
-                  {mpStatus === 'online' ? (
-                    <>
-                      <span aria-hidden="true">🟢</span>
-                      <span>{mpOnlineCount}</span>
-                    </>
-                  ) : (
-                    <>
-                      <Users className="h-3 w-3 opacity-65" />
-                      <span>Off</span>
-                    </>
-                  )}
-                </div>
+                <OnlineParticipantsButton
+                  status={mpStatus}
+                  onlineCount={mpOnlineCount}
+                  participants={mpParticipants}
+                  selfId={clientIdRef.current}
+                  themeStyle={themeStyle}
+                  variant="rail"
+                />
                 {weather && (
                   <div
                     data-testid="weather-badge"
@@ -3656,6 +3698,11 @@ export default function App() {
                   messages={chatMessages}
                   chatMuted={chatMuted}
                   isOffline={mpStatus === 'offline'}
+                  open={chatNotif.open}
+                  onOpenChange={handleChatOpenChange}
+                  unreadCount={chatNotif.unreadCount}
+                  celebrating={chatCelebrating}
+                  celebrationKey={chatCelebrationKey}
                   onToggleMute={() => setChatMuted((m) => !m)}
                   onSendMessage={handleSendChat}
                 />

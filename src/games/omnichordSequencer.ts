@@ -4,7 +4,10 @@ export type DrumPresetGenreId =
   | 'synthpop_80s'
   | 'bossa_nova'
   | 'lofi_hiphop'
-  | 'electro_techno';
+  | 'electro_techno'
+  | 'psytrance'
+  | 'downtempo'
+  | 'dance_hype';
 
 export type DrumGenreId = DrumPresetGenreId | 'custom_roll';
 
@@ -182,6 +185,51 @@ export const DRUM_GENRE_PATTERNS: readonly DrumGenrePattern[] = [
       hihat: [0.3, 0.45, 0.25, 0.5, 0.3, 0.45, 0.25, 0.52, 0.3, 0.45, 0.25, 0.5, 0.3, 0.48, 0.25, 0.62],
       openHat: [0, 0, 0.72, 0, 0, 0, 0.72, 0, 0, 0, 0.72, 0, 0, 0, 0.78, 0],
       snare: [0, 0, 0, 0, 0.38, 0, 0, 0, 0, 0, 0, 0, 0.42, 0, 0, 0],
+    },
+  },
+  {
+    id: 'psytrance',
+    label: 'Psytrance',
+    shortLabel: 'Psy',
+    defaultBpm: 138,
+    swing: 0,
+    steps: {
+      kick: [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0],
+      hihat: [0.22, 0.68, 0.92, 0.58, 0.22, 0.68, 0.92, 0.62, 0.22, 0.68, 0.92, 0.58, 0.22, 0.7, 0.95, 0.78],
+      openHat: [0, 0, 0.78, 0, 0, 0, 0.78, 0, 0, 0, 0.78, 0, 0, 0, 0.85, 0],
+      snare: [0, 0, 0, 0, 0.68, 0, 0, 0.24, 0, 0, 0, 0, 0.72, 0, 0.28, 0.36],
+      clap: [0, 0, 0, 0, 0.86, 0, 0, 0, 0, 0, 0, 0, 0.9, 0, 0, 0],
+      shaker: [0, 0.52, 0.36, 0.56, 0, 0.52, 0.36, 0.56, 0, 0.52, 0.36, 0.56, 0, 0.55, 0.42, 0.64],
+    },
+  },
+  {
+    id: 'downtempo',
+    label: 'Elettronica Lenta',
+    shortLabel: 'Chill',
+    defaultBpm: 92,
+    swing: 0.1,
+    steps: {
+      kick: [0.95, 0, 0, 0, 0, 0, 0.52, 0, 0.75, 0, 0, 0, 0, 0, 0.4, 0],
+      snare: [0, 0, 0, 0, 0.62, 0, 0, 0, 0, 0, 0, 0, 0.68, 0, 0, 0.2],
+      rim: [0, 0, 0.34, 0, 0, 0, 0, 0.3, 0, 0, 0.32, 0, 0, 0.26, 0, 0],
+      hihat: [0.38, 0, 0.32, 0.22, 0.36, 0, 0.3, 0.2, 0.38, 0, 0.32, 0.24, 0.36, 0, 0.28, 0.24],
+      shaker: [0.22, 0.16, 0.24, 0.18, 0.22, 0.16, 0.24, 0.18, 0.22, 0.16, 0.24, 0.18, 0.22, 0.18, 0.26, 0.2],
+    },
+  },
+  {
+    id: 'dance_hype',
+    label: 'Ballabile / Gasante',
+    shortLabel: 'Dance',
+    defaultBpm: 126,
+    swing: 0.04,
+    steps: {
+      kick: [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.28, 0],
+      clap: [0, 0, 0, 0, 0.96, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0.48],
+      snare: [0, 0, 0, 0, 0.56, 0, 0, 0, 0, 0, 0, 0.28, 0.62, 0, 0, 0.4],
+      hihat: [0.34, 0.28, 0.64, 0.32, 0.34, 0.28, 0.64, 0.32, 0.34, 0.28, 0.64, 0.32, 0.34, 0.32, 0.68, 0.44],
+      openHat: [0, 0, 0.88, 0, 0, 0, 0.88, 0, 0, 0, 0.88, 0, 0, 0, 0.94, 0],
+      shaker: [0.42, 0.3, 0.48, 0.34, 0.42, 0.3, 0.48, 0.34, 0.42, 0.3, 0.48, 0.34, 0.42, 0.36, 0.52, 0.42],
+      rim: [0, 0, 0, 0.42, 0, 0, 0, 0, 0, 0.4, 0, 0, 0, 0, 0.45, 0],
     },
   },
 ];
@@ -951,6 +999,9 @@ export interface SavedSongRecord {
   drumPatterns: DrumPatternSlot[];
   selectedDrumPatternId: string;
   timeline: SongTimelineItem[];
+  melodyEnabled?: boolean;
+  melodyInstrument?: StrumInstrumentId;
+  melodyGrid?: boolean[][];
 }
 
 export const SAVED_SONGS_STORAGE_KEY = 'mvcca_omnichord_saved_songs_v1';
