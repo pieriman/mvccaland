@@ -95,14 +95,16 @@ export const GAMES_REGISTRY: Record<GameId, GameRegistryEntry> = {
   omnichord: {
     id: 'omnichord',
     title: 'Omnichord & Piano Gigante',
-    subtitle: 'Passa sopra i tasti 3D o suona il sintetizzatore Suzuki',
+    subtitle: 'Passa sopra i tasti 3D o apri Omnichord Studio esterno',
     zone: 'Prato Musicale Sud-Ovest',
     mode: 'modal',
     accent: '#4DB870',
     coords: { x: PIANO_ZONE_POS.x + 12, z: PIANO_ZONE_POS.z + 2.5 },
-    description: 'Guida sui 12 tasti giganti per comporre melodie oppure apri la consolle Omnichord interattiva!',
+    description: 'Guida sui 12 tasti giganti per comporre melodie oppure apri l’app esterna Omnichord Studio!',
   },
 };
+
+export const OMNICHORD_EXTERNAL_URL = 'https://pieriman.github.io/omnichord/';
 
 export const GAMES_LIST = Object.values(GAMES_REGISTRY);
 

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Sun,
   Moon,
@@ -28,6 +28,7 @@ import {
   EyeOff,
   RotateCw,
   X,
+  ExternalLink,
 } from 'lucide-react';
 import {
   ChiusiWeather,
@@ -36,6 +37,7 @@ import {
   fetchChiusiWeather,
 } from './services/weatherService';
 import {
+  BackdoorApp,
   CrystalState,
   DriveControlMode,
   GameId,
@@ -63,7 +65,7 @@ import {
 } from './services/museumService';
 import { MvccaWorldEngine, PARKING_POS } from './world/MvccaWorldEngine';
 import { MuseumInteriorEngine } from './world/MuseumInteriorEngine';
-import { GAMES_REGISTRY, getGameDisplayTitle } from './games/registry';
+import { GAMES_REGISTRY, OMNICHORD_EXTERNAL_URL, getGameDisplayTitle } from './games/registry';
 import { audioSynth } from './world/audioSynth';
 import {
   AudioChannelId,
@@ -115,7 +117,6 @@ import { RewardsModal } from './components/RewardsModal';
 import { BackdoorModal } from './components/BackdoorModal';
 import { DroneHudControls } from './components/DroneHudControls';
 import { ArtworkModal } from './components/ArtworkModal';
-import { OmnichordModal } from './components/OmnichordModal';
 import { NicknameModal } from './components/NicknameModal';
 import { MultiplayerChatBox } from './components/MultiplayerChatBox';
 import { OnlineParticipantsButton } from './components/OnlineParticipantsButton';
@@ -1524,8 +1525,31 @@ export default function App() {
   const nearbyGame = hud.nearbyGameId ? GAMES_REGISTRY[hud.nearbyGameId] : null;
   const nearbyGameLabel = nearbyGame ? getGameDisplayTitle(nearbyGame, themeStyle) : '';
 
-  const hasBackdoorApps = config.appsList.length > 0;
-  const hasBackdoorGrotta = config.appsList.some((a) => a.zone === 'grotta');
+  const backdoorApps = useMemo<BackdoorApp[]>(() => {
+    const normalizedTarget = OMNICHORD_EXTERNAL_URL.toLowerCase().replace(/\/+$/, '');
+    const alreadyPresent = config.appsList.some((app) =>
+      (app.url || '').toLowerCase().replace(/\/+$/, '').includes(normalizedTarget)
+    );
+    if (alreadyPresent) return config.appsList;
+    return [
+      ...config.appsList,
+      {
+        id: 'omnichord-studio-external',
+        title: 'Omnichord Studio',
+        url: OMNICHORD_EXTERNAL_URL,
+        pageUrl: '',
+        desc: 'Sintetizzatore polifonico con accordi, strumplate, tastiera, theremin, Piano Roll bloccato sugli accordi, drum machine ed export WAV/MIDI/JSON.',
+        emoji: '🎹',
+        zone: 'piazza',
+        inMuseo3d: false,
+        authors: ['MVCCA Lab'],
+        image: '',
+      },
+    ];
+  }, [config.appsList]);
+
+  const hasBackdoorApps = backdoorApps.length > 0;
+  const hasBackdoorGrotta = backdoorApps.some((a) => a.zone === 'grotta');
   const nearbyBackdoorZone: 'grotta' | null =
     viewMode === 'island' &&
     !hud.droneActive &&
@@ -2464,15 +2488,17 @@ export default function App() {
                     )}
 
                     {nearbyGame && nearbyGame.id === 'omnichord' && (
-                      <button
-                        type="button"
+                      <a
+                        href={OMNICHORD_EXTERNAL_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
                         data-testid="btn-open-omnichord"
-                        onClick={() => setActiveModal('omnichord')}
                         className="riso-btn-pink px-5 py-2.5 text-sm font-extrabold flex items-center gap-2"
                       >
                         <Music className="h-4 w-4" />
-                        <span>[E] Suona Omnichord & Piano 3D</span>
-                      </button>
+                        <span>Apri Omnichord Studio</span>
+                        <ExternalLink className="h-3.5 w-3.5 opacity-90" />
+                      </a>
                     )}
 
                     {hud.ridingFerrisWheel && (
@@ -3195,15 +3221,17 @@ export default function App() {
                     </button>
                   )}
                   {viewMode === 'island' && nearbyGame && nearbyGame.id === 'omnichord' && (
-                    <button
-                      type="button"
+                    <a
+                      href={OMNICHORD_EXTERNAL_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
                       data-testid="btn-open-omnichord"
-                      onClick={() => setActiveModal('omnichord')}
                       className="riso-btn-pink px-3.5 py-2 text-xs font-extrabold flex items-center gap-1.5"
                     >
                       <Music className="h-3.5 w-3.5" />
-                      <span>Suona Omnichord</span>
-                    </button>
+                      <span>Omnichord Studio</span>
+                      <ExternalLink className="h-3 w-3 opacity-90" />
+                    </a>
                   )}
                   {viewMode === 'island' && hud.ridingFerrisWheel && (
                     <button
@@ -4055,14 +4083,16 @@ export default function App() {
                         </button>
                       )}
                       {nearbyGame && nearbyGame.id === 'omnichord' && (
-                        <button
-                          type="button"
+                        <a
+                          href={OMNICHORD_EXTERNAL_URL}
+                          target="_blank"
+                          rel="noopener noreferrer"
                           data-testid="btn-open-omnichord"
-                          onClick={() => setActiveModal('omnichord')}
-                          className="riso-btn-pink px-3 py-1.5 text-xs font-extrabold"
+                          className="riso-btn-pink px-3 py-1.5 text-xs font-extrabold inline-flex items-center gap-1"
                         >
-                          🎹 Suona Omnichord
-                        </button>
+                          <span>🎹 Omnichord</span>
+                          <ExternalLink className="h-3 w-3 opacity-90" />
+                        </a>
                       )}
                       {hud.ridingFerrisWheel && (
                         <button
@@ -4314,7 +4344,7 @@ export default function App() {
       {activeModal === 'backdoor' && (
         <BackdoorModal
           themeStyle={themeStyle}
-          apps={config.appsList}
+          apps={backdoorApps}
           initialZoneFilter={backdoorZoneFilter}
           onClose={() => setActiveModal(null)}
         />
@@ -4343,7 +4373,56 @@ export default function App() {
       )}
 
       {activeModal === 'omnichord' && (
-        <OmnichordModal themeStyle={themeStyle} onClose={() => setActiveModal(null)} />
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 pointer-events-auto"
+          onClick={() => setActiveModal(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Apri Omnichord Studio"
+            data-testid="omnichord-external-modal"
+            onClick={(e) => e.stopPropagation()}
+            className={`${
+              themeStyle === 'riso' ? 'riso-box' : 'riso-box rounded-2xl'
+            } w-full max-w-md p-6 flex flex-col gap-4`}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#FF48B0]">
+                  App esterna · Standalone
+                </p>
+                <h2 className="text-xl font-extrabold mt-0.5 flex items-center gap-2">
+                  <Music className="h-5 w-5 text-[#FF48B0]" />
+                  <span>Omnichord Studio</span>
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveModal(null)}
+                aria-label="Chiudi"
+                className="riso-btn p-2"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="text-xs font-medium opacity-80 leading-relaxed">
+              Omnichord Studio ora vive come app autonoma (installabile anche su telefono e PC).
+              Apri la nuova scheda per suonare, comporre e salvare i tuoi brani.
+            </p>
+            <a
+              href={OMNICHORD_EXTERNAL_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => setActiveModal(null)}
+              data-testid="omnichord-external-launch"
+              className="riso-btn-pink px-4 py-3 text-sm font-extrabold flex items-center justify-center gap-2"
+            >
+              <span>Apri Omnichord Studio</span>
+              <ExternalLink className="h-4 w-4" />
+            </a>
+          </div>
+        </div>
       )}
 
       {activeModal === 'ghigliottina' && (
